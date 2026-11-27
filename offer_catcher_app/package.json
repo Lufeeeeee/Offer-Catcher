@@ -1,0 +1,22 @@
+{
+  "name": "offer-catcher-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offer Catcher 安卓应用（Capacitor 壳，打包 web 产物，无需服务器）",
+  "scripts": {
+    "build:web": "npm --prefix ../web run build",
+    "sync:www": "node scripts/sync-www.mjs",
+    "sync": "npm run build:web && npm run sync:www && cap sync android",
+    "open:android": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/filesystem": "^7.0.0",
+    "@capacitor/share": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0",
+    "sharp": "^0.35.5"
+  }
+}

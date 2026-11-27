@@ -1,0 +1,168 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  font-family: "Inter Variable", "Noto Sans SC Variable", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  color: #191b20;
+  background: #f5f6f8;
+  font-synthesis: none;
+  font-optical-sizing: auto;
+  letter-spacing: 0.01em;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid rgba(81, 87, 217, 0.2);
+  outline-offset: 3px;
+}
+
+::selection {
+  background: rgba(81, 87, 217, 0.16);
+}
+
+.chat-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.chat-scroll::-webkit-scrollbar-thumb {
+  background: #d9dbe0;
+  border-radius: 999px;
+}
+
+.wave-bar {
+  transform-origin: center;
+  animation: wave 0.85s ease-in-out infinite alternate;
+}
+
+.wave-bar:nth-child(2) { animation-delay: -0.35s; }
+.wave-bar:nth-child(3) { animation-delay: -0.6s; }
+.wave-bar:nth-child(4) { animation-delay: -0.2s; }
+.wave-bar:nth-child(5) { animation-delay: -0.45s; }
+
+@keyframes wave {
+  from { transform: scaleY(0.35); }
+  to { transform: scaleY(1); }
+}
+
+.scan-line {
+  animation: scan 1.8s ease-in-out infinite;
+}
+
+@keyframes scan {
+  0%, 100% { transform: translateY(0); opacity: 0.2; }
+  50% { transform: translateY(118px); opacity: 0.8; }
+}
+
+.avatar-head,
+.avatar-brow {
+  transition: transform 0.4s ease-out;
+}
+
+.avatar-eyes {
+  transition: transform 0.3s ease-out;
+}
+
+.avatar-head-speaking { animation: avatar-nod 1.8s ease-in-out infinite; }
+.avatar-thinking-hand { animation: avatar-thinking-hand 2.4s ease-in-out infinite; }
+.avatar-speaking-hand { animation: avatar-speaking-hand 1.5s ease-in-out infinite; }
+.avatar-document { animation: avatar-document 2.2s ease-in-out infinite; }
+.avatar-pen { animation: avatar-pen 1.1s ease-in-out infinite; }
+.avatar-thought-float { animation: avatar-thought-float 2s ease-in-out infinite; }
+.avatar-body-breathing { animation: avatar-breathe 3.4s ease-in-out infinite; }
+.avatar-body-listening { animation: avatar-listen 3.4s ease-in-out infinite; }
+.avatar-record-ring { animation: avatar-record-ring 1.6s ease-in-out infinite; }
+
+@keyframes avatar-nod {
+  0%, 40%, 100% { transform: translateY(0) rotate(0deg); }
+  20% { transform: translateY(1.5px) rotate(2deg); }
+  70% { transform: translateY(0.75px) rotate(-1deg); }
+}
+
+@keyframes avatar-thinking-hand {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-1.5deg); }
+}
+
+@keyframes avatar-speaking-hand {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  35% { transform: translateY(-2px) rotate(-5deg); }
+  70% { transform: translateY(0) rotate(2deg); }
+}
+
+@keyframes avatar-document {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(1.5px) rotate(-1deg); }
+}
+
+@keyframes avatar-pen {
+  0%, 100% { transform: translate(0, 0); }
+  35% { transform: translate(-2px, 1px); }
+  70% { transform: translate(1px, -1px); }
+}
+
+@keyframes avatar-thought-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+
+@keyframes avatar-breathe {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(1.6px); }
+}
+
+@keyframes avatar-listen {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(2px, 1.2px); }
+}
+
+@keyframes avatar-record-ring {
+  0%, 100% { opacity: 0.15; transform: scale(0.98); }
+  50% { opacity: 0.7; transform: scale(1.02); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .wave-bar,
+  .scan-line,
+  .avatar-head-speaking,
+  .avatar-thinking-hand,
+  .avatar-speaking-hand,
+  .avatar-document,
+  .avatar-pen,
+  .avatar-thought-float,
+  .avatar-body-breathing,
+  .avatar-body-listening,
+  .avatar-record-ring { animation: none; }
+  .avatar-head, .avatar-eyes, .avatar-brow { transition: none; }
+  .avatar-record-ring { opacity: 0.5; }
+}

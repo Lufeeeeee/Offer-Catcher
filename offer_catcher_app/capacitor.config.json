@@ -1,0 +1,12 @@
+{
+  "appId": "com.offercatcher.app",
+  "appName": "Offer Catcher",
+  "webDir": "www",
+  "backgroundColor": "#f5f6f8",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}
