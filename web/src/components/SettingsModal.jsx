@@ -1,14 +1,19 @@
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { CheckCircle2, Cpu, Globe, KeyRound, Loader2, ShieldCheck, X, XCircle } from 'lucide-react'
+import { CheckCircle2, ChevronDown, Cpu, Globe, KeyRound, Loader2, ShieldCheck, X, XCircle } from 'lucide-react'
 import { DEFAULT_AI_SETTINGS, isRemoteReady, testConnection } from '../lib/ai'
+import { fetchCloudConfig, postAdminConfig } from '../lib/cloudConfig'
 
 const cx = (...classes) => classes.filter(Boolean).join(' ')
 
-export default function SettingsModal({ open, settings, onSave, onClose }) {
+export default function SettingsModal({ open, settings, cloudActive, onSave, onClose }) {
   const [draft, setDraft] = useState(settings)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState(null)
+  const [adminOpen, setAdminOpen] = useState(false)
+  const [adminDraft, setAdminDraft] = useState({ password: '', baseURL: '', apiKey: '', model: '' })
+  const [adminSaving, setAdminSaving] = useState(false)
+  const [adminResult, setAdminResult] = useState(null)
 
   // 打开时同步外部设置
   const [lastOpen, setLastOpen] = useState(false)
@@ -31,6 +36,33 @@ export default function SettingsModal({ open, settings, onSave, onClose }) {
     const result = await testConnection(draft)
     setTestResult(result)
     setTesting(false)
+  }
+
+  const toggleAdmin = () => {
+    const next = !adminOpen
+    setAdminOpen(next)
+    setAdminResult(null)
+    if (next && !adminDraft.apiKey) {
+      fetchCloudConfig().then((cfg) => {
+        if (cfg) setAdminDraft((d) => ({ ...d, baseURL: cfg.baseURL, apiKey: cfg.apiKey, model: cfg.model }))
+      })
+    }
+  }
+
+  const saveAdmin = async () => {
+    setAdminSaving(true)
+    setAdminResult(null)
+    try {
+      await postAdminConfig(adminDraft.password, {
+        baseURL: adminDraft.baseURL,
+        apiKey: adminDraft.apiKey,
+        model: adminDraft.model,
+      })
+      setAdminResult({ ok: true, message: '共享配置已保存，网页与 App 自动使用' })
+    } catch (e) {
+      setAdminResult({ ok: false, message: e.status === 401 ? '管理员密码错误' : (e.message || '保存失败') })
+    }
+    setAdminSaving(false)
   }
 
   const remote = draft.provider === 'remote'
@@ -144,19 +176,95 @@ export default function SettingsModal({ open, settings, onSave, onClose }) {
 
                     <div className="flex items-start gap-2 rounded-xl bg-paper px-3.5 py-3 text-[11px] leading-4 text-muted">
                       <ShieldCheck size={13} className="mt-0.5 shrink-0" />
-                      密钥仅保存在本机浏览器 localStorage，不会上传到任何第三方服务器；请求直接发往你填写的接口地址。
+                      本地密钥仅保存在本机浏览器 localStorage；管理员共享配置保存在本项目服务器，供网页与 App 自动使用。请求直接发往所配置的接口地址。
                     </div>
                   </div>
                 </motion.div>
               )}
             </AnimatePresence>
 
+            {cloudActive && !draft.apiKey.trim() && (
+              <div className="mt-4 flex items-start gap-2 rounded-xl bg-[#e7f3ed] px-3.5 py-3 text-[11px] leading-4 text-coach">
+                <CheckCircle2 size={13} className="mt-0.5 shrink-0" />
+                正在使用管理员共享的 AI 配置，本机无需填写密钥。
+              </div>
+            )}
+
+            <div className="mt-4 rounded-[14px] border border-line">
+              <button type="button" onClick={toggleAdmin} className="flex w-full items-center justify-between px-3.5 py-3 text-xs font-semibold text-ink">
+                <span className="flex items-center gap-2"><ShieldCheck size={14} className="text-accent" /> 管理员 · 共享 AI 配置</span>
+                <ChevronDown size={14} className={cx('text-muted transition-transform', adminOpen && 'rotate-180')} />
+              </button>
+              {adminOpen && (
+                <div className="space-y-3 border-t border-line px-3.5 py-4">
+                  <p className="text-[11px] leading-4 text-muted">保存后写入本项目服务器，网页（未本地配置时）与手机 App 自动使用，无需逐台配置。</p>
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-medium text-muted">管理员密码</span>
+                    <input
+                      type="password"
+                      value={adminDraft.password}
+                      onChange={(event) => setAdminDraft((d) => ({ ...d, password: event.target.value }))}
+                      placeholder="默认 admin123"
+                      autoComplete="off"
+                      className="h-10 w-full rounded-xl border border-line bg-white px-3.5 text-xs placeholder:text-[#b1b3ba] focus:border-accent"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-medium text-muted">接口地址（Base URL）</span>
+                    <input
+                      value={adminDraft.baseURL}
+                      onChange={(event) => setAdminDraft((d) => ({ ...d, baseURL: event.target.value }))}
+                      placeholder={DEFAULT_AI_SETTINGS.baseURL}
+                      className="h-10 w-full rounded-xl border border-line bg-white px-3.5 text-xs placeholder:text-[#b1b3ba] focus:border-accent"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-medium text-muted">API Key</span>
+                    <input
+                      type="password"
+                      value={adminDraft.apiKey}
+                      onChange={(event) => setAdminDraft((d) => ({ ...d, apiKey: event.target.value }))}
+                      placeholder="sk-..."
+                      autoComplete="off"
+                      className="h-10 w-full rounded-xl border border-line bg-white px-3.5 text-xs placeholder:text-[#b1b3ba] focus:border-accent"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-medium text-muted">模型名称</span>
+                    <input
+                      value={adminDraft.model}
+                      onChange={(event) => setAdminDraft((d) => ({ ...d, model: event.target.value }))}
+                      placeholder="gpt-4o-mini"
+                      className="h-10 w-full rounded-xl border border-line bg-white px-3.5 text-xs placeholder:text-[#b1b3ba] focus:border-accent"
+                    />
+                  </label>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={saveAdmin}
+                      disabled={adminSaving || !adminDraft.password || !adminDraft.baseURL.trim() || !adminDraft.apiKey.trim() || !adminDraft.model.trim()}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg bg-ink px-3.5 text-xs font-medium text-white hover:bg-[#303239] disabled:cursor-not-allowed disabled:bg-[#d9dbe0]"
+                    >
+                      {adminSaving ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />}
+                      {adminSaving ? '保存中…' : '保存共享配置'}
+                    </button>
+                    {adminResult && (
+                      <span className={cx('flex items-center gap-1.5 text-[12px]', adminResult.ok ? 'text-coach' : 'text-[#b34848]')}>
+                        {adminResult.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+                        <span className="max-w-[220px] truncate">{adminResult.message}</span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="mt-6 flex gap-3">
               <button type="button" onClick={onClose} className="h-10 flex-1 rounded-xl border border-line text-xs font-medium text-muted hover:bg-paper">取消</button>
               <button
                 type="button"
                 onClick={() => onSave(draft)}
-                disabled={remote && !isRemoteReady(draft)}
+                disabled={remote && !isRemoteReady(draft) && !cloudActive}
                 className="h-10 flex-1 rounded-xl bg-ink text-xs font-medium text-white hover:bg-[#303239] disabled:cursor-not-allowed disabled:bg-[#d9dbe0]"
               >
                 保存设置

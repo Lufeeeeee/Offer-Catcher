@@ -28,6 +28,7 @@ import {
   resetRemoteBreaker,
   saveAISettings,
 } from '../lib/ai'
+import { fetchCloudConfig, loadCachedCloudConfig } from '../lib/cloudConfig'
 import { matchRoleKnowledge } from '../lib/roleKnowledge'
 import { clearSession, loadSession, saveSession } from '../lib/session'
 import { asrSupported, cancelSpeech, createRecognizer, speak } from '../lib/speech'
@@ -60,6 +61,7 @@ export default function useInterview() {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [aiSettings, setAiSettings] = useState(() => loadAISettings())
+  const [cloudConfig, setCloudConfig] = useState(() => loadCachedCloudConfig())
   const [report, setReport] = useState(null)
   const [reportLoading, setReportLoading] = useState(false)
   const [reportEnhancing, setReportEnhancing] = useState(false)
@@ -89,7 +91,18 @@ export default function useInterview() {
   const chatRef = useRef(null)
 
   useEffect(() => { soundOnRef.current = soundOn; if (!soundOn) cancelSpeech() }, [soundOn])
-  useEffect(() => { aiSettingsRef.current = aiSettings }, [aiSettings])
+  // 本地未配置密钥时自动启用管理员共享配置（只进内存，不写 localStorage，本地配置优先）
+  const cloudActive = !aiSettings.apiKey?.trim() && !!cloudConfig?.apiKey
+  const effectiveSettings = cloudActive
+    ? { ...aiSettings, provider: 'remote', baseURL: cloudConfig.baseURL, apiKey: cloudConfig.apiKey, model: cloudConfig.model }
+    : aiSettings
+
+  useEffect(() => { aiSettingsRef.current = effectiveSettings }, [effectiveSettings])
+  useEffect(() => {
+    let alive = true
+    fetchCloudConfig().then((cfg) => { if (alive) setCloudConfig(cfg) })
+    return () => { alive = false }
+  }, [])
 
   const changeInteraction = (value) => { interactionRef.current = value; setInteraction(value) }
 
@@ -605,7 +618,7 @@ export default function useInterview() {
     mode, setMode, company, setCompany, role, setRole, difficulty, setDifficulty,
     lockedSettings, messages, interaction, recording, seconds, interim, streamingText, draft, setDraft,
     tier, answerCount, soundOn, toggleSound: () => setSoundOn((value) => !value),
-    confirmOpen, setConfirmOpen, settingsOpen, setSettingsOpen, aiSettings,
+    confirmOpen, setConfirmOpen, settingsOpen, setSettingsOpen, aiSettings, effectiveSettings, cloudActive,
     report, reportLoading, reportEnhancing, reportError,
     satisfaction, celebration, proceedFromCelebration, demoRunning,
     roundsRef, chatRef,

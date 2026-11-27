@@ -100,3 +100,5 @@ export function deleteResume(id) {
     return true
   })
 }
+
+export { writeAtomic, enqueue, DATA }

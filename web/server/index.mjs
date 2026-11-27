@@ -12,6 +12,7 @@ import { listResumes, saveResume, getResumeRecord, getResume, deleteResume } fro
 import { renderWordPdf, WordPdfError } from './wordPdf.mjs'
 import { decodePhotoData } from '../src/lib/photo.js'
 import { runAgentChat } from './agentChat.mjs'
+import { readSharedConfig, saveSharedConfig, checkAdminPassword } from './aiConfig.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -228,6 +229,27 @@ async function handle(req, res) {
         return res.end()
       }
       return methodNotAllowed(res, 'GET, DELETE')
+    }
+
+    if (route === '/api/ai-config') {
+      if (req.method !== 'GET') return methodNotAllowed(res, 'GET')
+      return json(res, 200, { config: await readSharedConfig() })
+    }
+
+    if (route === '/api/admin/ai-config') {
+      if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
+      const body = await readBody(req)
+      if (!(await checkAdminPassword(body.password))) throw new HttpError(401, 'ADMIN_AUTH_FAILED', '管理员密码错误')
+      const cfg = {}
+      for (const key of ['baseURL', 'apiKey', 'model']) {
+        const value = body[key]
+        if (typeof value !== 'string' || !value.trim() || value.length > 512) {
+          throw new HttpError(400, 'VALIDATION_ERROR', `${key} 须为不超过 512 字符的非空字符串`)
+        }
+        cfg[key] = value.trim()
+      }
+      await saveSharedConfig({ ...cfg, updatedAt: new Date().toISOString() })
+      return json(res, 200, { ok: true })
     }
 
     return errorJson(res, 404, 'NOT_FOUND', '接口不存在')

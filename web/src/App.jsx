@@ -166,7 +166,7 @@ export default function App() {
     mode, setMode, company, setCompany, role, setRole, difficulty, setDifficulty,
     lockedSettings, messages, interaction, recording, seconds, interim, streamingText, draft, setDraft,
     tier, answerCount, soundOn, toggleSound, confirmOpen, setConfirmOpen,
-    settingsOpen, setSettingsOpen, aiSettings, report, reportLoading, reportEnhancing, reportError,
+    settingsOpen, setSettingsOpen, aiSettings, effectiveSettings, cloudActive, report, reportLoading, reportEnhancing, reportError,
     satisfaction, celebration, proceedFromCelebration, demoRunning,
     roundsRef, chatRef,
     handleFile, handleSample, handleAgentResume, handleDrop, startInterview, startAutoDemo, submitAnswer, toggleMic,
@@ -178,7 +178,7 @@ export default function App() {
     <div className="min-h-screen bg-paper text-ink">
       <Header
         stage={stage}
-        engine={engineLabel(aiSettings)}
+        engine={engineLabel(effectiveSettings)}
         onReset={reset}
         soundOn={soundOn}
         onToggleSound={toggleSound}
@@ -187,7 +187,7 @@ export default function App() {
 
       <main className="mx-auto max-w-[1440px] px-5 py-6 lg:px-8 lg:py-8">
         <div className="mb-5 flex items-center justify-between rounded-[12px] border border-[#e5e6f5] bg-[#f8f8fd] px-4 py-2.5 text-[11px] text-muted lg:hidden">
-          <span className="flex items-center gap-2"><Sparkles size={12} className="text-accent" /> {engineLabel(aiSettings)}</span>
+          <span className="flex items-center gap-2"><Sparkles size={12} className="text-accent" /> {engineLabel(effectiveSettings)}</span>
           <span>0{stage === 'interview' ? 2 : stage === 'report' ? 3 : 1} / 03</span>
         </div>
 
@@ -271,17 +271,17 @@ export default function App() {
 
       <footer className="mx-auto flex max-w-[1440px] flex-col gap-2 px-5 pb-8 pt-2 text-[11px] text-[#80848d] sm:flex-row sm:items-center sm:justify-between lg:px-8">
         <span>Offer Catcher · AI Interview Studio</span>
-        <span className="flex items-center gap-1.5"><Clock3 size={11} /> {engineLabel(aiSettings)} · 语音能力取决于浏览器支持</span>
+        <span className="flex items-center gap-1.5"><Clock3 size={11} /> {engineLabel(effectiveSettings)} · 语音能力取决于浏览器支持</span>
       </footer>
 
       <AnimatePresence>
         {celebration && <HireCelebration key="celebration" onProceed={proceedFromCelebration} />}
       </AnimatePresence>
       <ConfirmDialog open={confirmOpen} onCancel={() => setConfirmOpen(false)} onConfirm={confirmEnd} settings={lockedSettings} />
-      <SettingsModal open={settingsOpen} settings={aiSettings} onSave={handleSaveSettings} onClose={() => setSettingsOpen(false)} />
+      <SettingsModal open={settingsOpen} settings={aiSettings} cloudActive={cloudActive} onSave={handleSaveSettings} onClose={() => setSettingsOpen(false)} />
       <ResumeAgent
         open={agentOpen}
-        aiSettings={aiSettings}
+        aiSettings={effectiveSettings}
         onClose={() => setAgentOpen(false)}
         onComplete={(text, name) => {
           setAgentOpen(false)
