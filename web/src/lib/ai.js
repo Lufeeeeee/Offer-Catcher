@@ -2,6 +2,7 @@
 // 密钥仅存本机浏览器 localStorage，界面与日志不回显。
 import { DIFFICULTIES, HELL_PASS_LINE, tierLabel, answerQuality, resolveRole, isNonTechRole, isJuniorEducation, interviewPlanNote, rankSkillsForRole } from './engine.js'
 import { formatRoleBrief, normalizeRoleBrief } from './roleKnowledge.js'
+import { PLAYBOOK_PROMPT } from './interviewerPlaybook.js'
 
 const STORAGE_KEY = 'offer-catcher-ai-settings'
 
@@ -72,7 +73,7 @@ export function interviewerSystemPrompt(summary, settings, tier, roleBrief = nul
   const briefBlock = roleBrief ? `\n岗位职责参考（出题前已研究该岗位真实职责，提问必须围绕这些职责与考察点展开，不得脱离岗位凭空提问）：\n${formatRoleBrief(roleBrief)}` : ''
   return `你是资深面试官。${context}${style}${roleNote}${eduNote}${skillPrinciple}
 你已阅读候选人简历摘要：${JSON.stringify(summarizeResume(summary))}${rawBlock}${skillFocus}${briefBlock}
-规则：只能围绕面试设置、简历信息和候选人本轮回答提问；每次只问一个问题；根据刚才的回答追问，不重复已问过的问题；不提示答案、不公布分数、不复盘；不得编造候选人的经历、数据，也不得编造公司的真实题库或内部标准。语气像真实聊天一样自然口语化，避免书面腔和模板腔；开场先自然问候（如「你好，我是今天的面试官」）再提问；追问时先承接候选人刚才说的原话（如「你刚才提到…」），再自然引出问题，不要生硬转折。问题要简短、口语化，通常一两句话；候选人回答简短或基础时，先肯定（如「不错」「对的」），再给更简单具体的引导式追问（如「能举个小例子吗」），不要堆砌术语、不要连续施压；只有高端/地狱档才逐步加深。输出纯中文问题文本，不要任何前缀、解释或 markdown。`
+规则：只能围绕面试设置、简历信息和候选人本轮回答提问；每次只问一个问题；根据刚才的回答追问，不重复已问过的问题；不提示答案、不公布分数、不复盘；不得编造候选人的经历、数据，也不得编造公司的真实题库或内部标准。语气像真实聊天一样自然口语化，避免书面腔和模板腔；开场先自然问候（如「你好，我是今天的面试官」）再提问；追问时先承接候选人刚才说的原话（如「你刚才提到…」），再自然引出问题，不要生硬转折。问题要简短、口语化，通常一两句话；候选人回答简短或基础时，先肯定（如「不错」「对的」），再给更简单具体的引导式追问（如「能举个小例子吗」），不要堆砌术语、不要连续施压；只有高端/地狱档才逐步加深。输出纯中文问题文本，不要任何前缀、解释或 markdown。${PLAYBOOK_PROMPT}`
 }
 
 export function coachSystemPrompt() {

@@ -5,6 +5,7 @@ import {
   Check,
   Clock3,
   FileText,
+  Home,
   RotateCcw,
   Settings2,
   Sparkles,
@@ -24,7 +25,7 @@ import { engineLabel } from './lib/ai'
 import { difficultyById } from './lib/engine'
 import { cx } from './lib/utils'
 
-function Header({ stage, engine, onReset, soundOn, onToggleSound, onOpenSettings }) {
+function Header({ stage, engine, onReset, soundOn, onToggleSound, onOpenSettings, onHome }) {
   const activeStep = stage === 'interview' ? 1 : stage === 'report' ? 2 : 0
   const steps = ['简历与设置', '模拟面试', '教练复盘']
 
@@ -62,6 +63,15 @@ function Header({ stage, engine, onReset, soundOn, onToggleSound, onOpenSettings
           <span className="hidden rounded-full border border-[#e2e3f7] bg-[#f6f6fd] px-3 py-1.5 text-[11px] font-medium text-accent md:inline-flex">
             {engine}
           </span>
+          <button
+            type="button"
+            onClick={onHome}
+            className="flex h-9 items-center gap-2 rounded-full border border-line px-3 text-xs font-medium text-muted transition-colors hover:border-[#d4d6db] hover:text-ink"
+            aria-label="返回首页"
+          >
+            <Home size={14} />
+            <span className="hidden sm:inline">首页</span>
+          </button>
           <button
             type="button"
             onClick={onOpenSettings}
@@ -183,6 +193,7 @@ export default function App() {
         soundOn={soundOn}
         onToggleSound={toggleSound}
         onOpenSettings={() => setSettingsOpen(true)}
+        onHome={() => { window.location.hash = '#/' }}
       />
 
       <main className="mx-auto max-w-[1440px] px-5 py-6 lg:px-8 lg:py-8">

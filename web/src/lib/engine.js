@@ -1,6 +1,7 @@
 // 本地面试引擎（兜底路径）：难度定义、岗位主题库、面试计划、上下文追问、自动调档、证据化评分与 STAR 复盘
 // 远程模型可用时以远程为主路径；本引擎保证无网络/无密钥时流程完整，并内置反作弊与逐轮强度加权。
 // 所有输出只使用简历摘要、面试设置与真实对话中出现的信息，不补造经历。
+import { EXTRA_PROBES, EXTRA_REACTIONS } from './interviewerPlaybook.js'
 
 export const DIFFICULTIES = [
   { id: 'auto', label: '自动模式', short: '自动', tier: 2, desc: '默认 · 根据回答质量动态升降强度' },
@@ -44,6 +45,12 @@ const REACTIONS = {
     mid: HELL_REJECT,
     bad: HELL_REJECT,
   },
+}
+// 并入网上面试官方法论扩充的点评话术（按档位与质量分带）
+for (const t of [1, 2, 3, 4]) {
+  for (const band of ['good', 'mid', 'bad']) {
+    REACTIONS[t][band] = REACTIONS[t][band].concat(EXTRA_REACTIONS[t][band])
+  }
 }
 export function interviewerReaction(tier, quality, roundIndex = 1) {
   const t = Math.min(4, Math.max(1, tier))
@@ -262,6 +269,8 @@ const GENERIC_PROBES = {
     4: '这样的回答在真实面试里会被直接追问到细节。请现在给出具体实现路径，不要再用概括性描述。',
   },
 }
+// 并入网上面试官方法论扩充的追问角度（原理/边界/复盘）
+Object.assign(GENERIC_PROBES, EXTRA_PROBES)
 
 // 兜底问题池：全部经 asked 去重，避免固定难度下重复提问
 const FALLBACK_PROBES = [
@@ -514,10 +523,10 @@ export function followUp({ summary, settings, tier, answer, quality, asked }) {
   }
 
   const probeOrder = quality.length < 50
-    ? ['clarify', 'duty', 'result', 'tradeoff']
+    ? ['clarify', 'duty', 'result', 'tradeoff', 'retro']
     : quality.metrics === 0
-      ? ['result', 'duty', 'tradeoff', 'clarify']
-      : ['duty', 'tradeoff', 'result', 'clarify']
+      ? ['result', 'duty', 'tradeoff', 'clarify', 'principle', 'boundary', 'retro']
+      : ['duty', 'tradeoff', 'result', 'clarify', 'principle', 'boundary', 'retro']
   for (const probe of probeOrder) {
     candidates.push({ text: GENERIC_PROBES[probe][tier], topic: probe })
   }

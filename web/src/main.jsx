@@ -11,3 +11,12 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     <Root />
   </React.StrictMode>,
 )
+
+// 启动动画：应用挂载后淡出并移除 splash
+const splash = document.getElementById('oc-splash')
+if (splash) {
+  setTimeout(() => {
+    splash.classList.add('oc-hide')
+    setTimeout(() => splash.remove(), 500)
+  }, 900)
+}
