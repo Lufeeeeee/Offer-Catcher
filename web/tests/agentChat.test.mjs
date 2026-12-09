@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { runAgentChat, runAgentFallback } from '../server/agentChat.mjs'
+import { runAgentChat as runServerAgentChat } from '../server/agentChat.mjs'
+import { runAgentChat, runAgentFallback } from '../src/lib/agentChatLocal.js'
 
 const ENV_KEYS = ['AI_BASE_URL', 'AI_API_KEY', 'AI_MODEL']
 const SETTINGS = {
-  provider: 'remote',
+  provider: 'custom',
   baseURL: 'https://request.example/v1',
   apiKey: 'request-secret',
   model: 'request-model',
@@ -71,7 +72,7 @@ test('无模型回退：仅执行明确修改和清空，开放指令不修改',
     assert.equal(result.fallback, true)
     assert.equal(result.info, info)
     assert.deepEqual(result.changedFields, [])
-    assert.match(result.reply, /配置|AI 模型/)
+    assert.match(result.reply, /本地模式.*主动启用远程模型/)
   }
   assert.equal(calls, 0)
 })
@@ -183,23 +184,21 @@ test('坏响应与网络错误：未知字段、非字符串值均原子失败',
   assert.equal(calls, responses.length + 1)
 })
 
-test('环境变量配置：请求设置缺省时使用 AI_BASE_URL、AI_API_KEY、AI_MODEL', async (t) => {
-  useEnv(t, {
-    AI_BASE_URL: 'https://env.example/v1/',
-    AI_API_KEY: 'env-secret',
-    AI_MODEL: 'env-model',
-  })
-  let request
-  useFetch(t, async (url, options) => {
-    request = { url, options, body: JSON.parse(options.body) }
-    return modelResponse(JSON.stringify({ reply: '联系方式已更新。', changes: { contactRaw: 'new@example.com' } }))
-  })
+test('服务器拒绝隐式环境配置和客户端自定义或共享设置；网页本地模式也不请求网络', async (t) => {
+  useEnv(t, { AI_BASE_URL: 'https://env.example/v1/', AI_API_KEY: 'env-secret', AI_MODEL: 'env-model' })
+  let calls = 0
+  useFetch(t, async () => { calls += 1; throw new Error('不应请求网络') })
   const info = makeInfo()
-  const result = await runAgentChat({ info, message: '把联系方式改为 new@example.com', history: [] })
-  assert.equal(result.fallback, false)
-  assert.deepEqual(result.changedFields, ['contactRaw'])
-  assert.equal(result.info.contactRaw, 'new@example.com')
-  assert.equal(request.url, 'https://env.example/v1/chat/completions')
-  assert.equal(request.options.headers.Authorization, 'Bearer env-secret')
-  assert.equal(request.body.model, 'env-model')
+  const payload = { info, message: '把联系方式改为 new@example.com', history: [] }
+  for (const settings of [undefined, SETTINGS, { provider: 'shared' }]) {
+    const result = await runServerAgentChat({ ...payload, settings })
+    assert.equal(result.fallback, true)
+    assert.equal(result.info.contactRaw, 'new@example.com')
+  }
+  for (const settings of [undefined, { ...SETTINGS, provider: 'local' }, { ...SETTINGS, provider: 'remote' }]) {
+    const result = await runAgentChat({ ...payload, settings })
+    assert.equal(result.fallback, true)
+    assert.equal(result.info.contactRaw, 'new@example.com')
+  }
+  assert.equal(calls, 0)
 })

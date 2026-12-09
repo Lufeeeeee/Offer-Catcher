@@ -241,7 +241,7 @@ export function EngineFusion({ className = '' }) {
         <Sparkles size={16} />
       </div>
       <div className="engine-output">
-        <span className="engine-node engine-node-out"><Check size={12} /> 融合评分</span>
+        <span className="engine-node engine-node-out"><Check size={12} /> 证据复盘</span>
       </div>
     </div>
   )
@@ -262,11 +262,11 @@ export function ConfettiMini({ className = '' }) {
       className={`confetti-mini ${className}`}
       onMouseEnter={() => setBurst((b) => b + 1)}
       role="img"
-      aria-label="录用庆祝彩蛋"
+      aria-label="练习完成彩蛋"
     >
       <div className="offer-stamp">
         <span className="offer-stamp-top">CONGRATS</span>
-        <span className="offer-stamp-main">Offer</span>
+        <span className="offer-stamp-main">完成</span>
       </div>
       {burst > 0 && (
         <div className="confetti-field" key={burst}>

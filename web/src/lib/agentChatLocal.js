@@ -1,4 +1,4 @@
-// 简历 Agent 端侧实现：与 server/agentChat.mjs 同逻辑，直接调用远程模型，无模型时规则兜底。
+// 简历 Agent 端侧实现：只有显式选用远程引擎才发送可编辑文本字段。
 import { chatRemote, isRemoteReady } from './ai.js'
 
 const EDITABLE_FIELDS = ['name', 'intent', 'education', 'skills', 'projectsRaw', 'workRaw', 'selfEval', 'contactRaw']
@@ -46,16 +46,6 @@ function validatePayload(payload) {
   return ''
 }
 
-function resolveSettings(settings) {
-  const source = settings && typeof settings === 'object' ? settings : {}
-  return {
-    provider: source.provider || 'remote',
-    baseURL: String(source.baseURL || '').trim(),
-    apiKey: String(source.apiKey || '').trim(),
-    model: String(source.model || '').trim(),
-  }
-}
-
 function editableInfo(info) {
   return Object.fromEntries(EDITABLE_FIELDS.map((field) => [
     field,
@@ -100,7 +90,7 @@ export function runAgentFallback(payload = {}) {
   if (!message || message.length > 1000) return fallbackResult(info, '修改指令需为 1—1000 字，未做任何修改。')
   const command = fallbackField(message)
   if (!command) {
-    return fallbackResult(info, '尚未配置 AI 模型，目前仅支持“把X改为Y”和“清空X”。开放式修改请在设置中配置模型接口。')
+    return fallbackResult(info, '当前本地模式仅支持“把X改为Y”和“清空X”。开放式修改需在设置中主动启用远程模型。')
   }
   const reply = command.value
     ? `已将${FIELD_LABELS[command.field]}改为“${command.value}”。`
@@ -112,7 +102,7 @@ export async function runAgentChat(payload = {}) {
   const validationError = validatePayload(payload)
   if (validationError) return fallbackResult(payload.info, validationError)
   const { info } = payload
-  const settings = resolveSettings(payload.settings)
+  const { settings } = payload
   if (!isRemoteReady(settings)) return runAgentFallback(payload)
 
   const history = (payload.history ?? []).map(({ role, content }) => ({ role, content }))

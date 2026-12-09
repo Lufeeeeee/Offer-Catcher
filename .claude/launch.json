@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "Offer Catcher Web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "web", "run", "dev", "--", "--host", "127.0.0.1", "--port", "5174", "--strictPort"],
+      "port": 5174
+    },
+    {
+      "name": "Offer Catcher Word Preview",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["web/scripts/serve-local.mjs", "5187"],
+      "port": 5187
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-// 端侧 API 实现：接口形状与 lib/api.js 一致，供原生 App 无服务器运行。
+// 网页与原生 App 共用端侧 API：简历信息与历史不会发往应用服务器。
 // 模板来自打包内 index.json，Word 生成走浏览器 fillDocx，历史存本机 localStorage。
 import { catalogTemplates } from './templateCatalog.js'
 import { fillDocx } from './docxFill.js'
@@ -6,12 +6,24 @@ import { buildSections, optimizeResume } from './resumeOptimize.js'
 import { decodePhotoData } from './photo.js'
 import { runAgentChat } from './agentChatLocal.js'
 import { listLocalResumes, saveLocalResume, getLocalResumeRecord, getLocalResume, deleteLocalResume } from './localResumes.js'
-import { ApiError } from './api.js'
+export class ApiError extends Error {
+  constructor(message, status, code, structured) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+    this.structured = structured
+  }
+}
 
 let templatesCache = null
 async function allTemplates() {
   if (!templatesCache) {
-    const m = await import('../templates/index.json')
+    // Vite serves a JS module in dev; bare Node tests load the JSON file directly.
+    const jsonPath = '../templates/index.json'
+    const m = import.meta.env
+      ? await import('../templates/index.json')
+      : await import(/* @vite-ignore */ jsonPath, { with: { type: 'json' } })
     templatesCache = catalogTemplates(m.default)
   }
   return templatesCache
@@ -22,6 +34,10 @@ async function findTemplate(id) {
   const t = list.find((x) => x.id === id)
   if (!t) throw new ApiError('模板不存在', 404, 'TEMPLATE_NOT_FOUND', true)
   return t
+}
+
+export async function getHealth() {
+  return { ok: true, service: 'offer-catcher-local', templates: (await allTemplates()).length }
 }
 
 export async function listTemplates() {
@@ -59,13 +75,16 @@ export async function generateDocx(templateId, info) {
   if (!String(info?.name || '').trim()) throw new ApiError('info.name 不能为空', 400, 'VALIDATION_ERROR', true)
   const t = await findTemplate(templateId)
   const bytes = await fillDocx(t, info, decodePhotoData(info.photoData, info.photoMime) || undefined)
-  const rec = saveLocalResume(bytes, {
-    name: info.name.trim(),
-    intent: info.intent || '',
-    templateId,
-    sourceInfo: info,
-  })
-  return { bytes, resumeId: rec.id }
+  let resumeId = null
+  try {
+    resumeId = saveLocalResume(bytes, {
+      name: info.name.trim(),
+      intent: info.intent || '',
+      templateId,
+      sourceInfo: info,
+    }).id
+  } catch { /* 存储不可用时，仍可导出本次文件 */ }
+  return { bytes, resumeId }
 }
 
 export async function listResumes() {

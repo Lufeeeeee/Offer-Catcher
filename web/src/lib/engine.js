@@ -73,6 +73,14 @@ export const isNonTechRole = (role = '') => {
   if (TECH_ROLE_RE.test(value)) return false
   return NON_TECH_ROLE_RE.test(value)
 }
+// 岗位类型三分：技术词优先；空岗位或未收录岗位归为「通用」，
+// 出题以通用素质与行为面试为主，不再默认按纯技术岗深挖工程原理。
+export const roleKind = (role = '') => {
+  const value = role || ''
+  if (TECH_ROLE_RE.test(value)) return 'tech'
+  if (NON_TECH_ROLE_RE.test(value)) return 'nontech'
+  return 'general'
+}
 // 通用模式也提供岗位输入，故优先采用面试设置中的岗位，其次简历求职意向
 export function resolveRole(summary, settings) {
   return settings?.role || summary?.targetRole || ''
@@ -84,7 +92,7 @@ const OFFICE_SKILL_RE = /(办公|office|excel|word|ppt|powerpoint|wps|文档|表
 const PROGRAMMING_SKILL_RE = /(python|java|javascript|typescript|c\+\+|c#|golang|rust|php|ruby|swift|kotlin|scala|lua|shell|bash|sql|html|css|react|vue|angular|node|django|flask|spring|mysql|redis|mongodb|docker|kubernetes|linux|git|webpack|编程|代码|开发|算法)/i
 export function rankSkillsForRole(skills = [], role = '') {
   const list = (skills || []).filter(Boolean)
-  if (!isNonTechRole(role)) {
+  if (!role || roleKind(role) === 'tech') {
     return [...list].sort((a, b) => Number(PROGRAMMING_SKILL_RE.test(b)) - Number(PROGRAMMING_SKILL_RE.test(a)))
   }
   const score = (s) => (OFFICE_SKILL_RE.test(s) ? 2 : PROGRAMMING_SKILL_RE.test(s) ? 0 : 1)
@@ -241,7 +249,103 @@ const NON_TECH_TOPICS = [
   },
 ]
 
-export const topicLibrary = (role = '') => (isNonTechRole(role) ? NON_TECH_TOPICS : TECH_TOPICS)
+// 通用素质主题库：未收录岗位与通用高频问题的回答按协作/执行/学习/解决问题/服务/办公/责任心计分，
+// 不再用工程技术关键词衡量非技术回答（修复「非技术岗一直过不了」）。
+const GENERAL_TOPICS = [
+  {
+    id: 'teamwork', keywords: ['团队', '协作', '配合', '沟通', '同事', '同学', '跨部门', '分歧', '协调'],
+    follow: {
+      1: '你提到了和大家一起做事。能说说当时你们是怎么分工的，你负责哪一块吗？',
+      2: '这件事里你和别人意见不一致的时候，你是怎么沟通解决的？举个具体例子。',
+      3: '请具体说一次你主动协调分歧的经历：你找了谁、怎么谈的、最后怎么达成一致？',
+      4: '别只说「多沟通」。给出一次真实冲突的完整过程：各方诉求是什么、你做了什么让步或坚持、结果如何验证？',
+    },
+  },
+  {
+    id: 'execution', keywords: ['计划', '安排', '优先级', '执行', '推进', '落实', '目标', '任务', '时间', '进度'],
+    follow: {
+      1: '你平时是怎么安排自己的任务的？能举一个最近的例子吗？',
+      2: '事情多、时间紧的时候，你怎么决定先做哪个？有没有因此出过问题？',
+      3: '请说一次你在期限压力下完成任务的经历：你怎么排优先级、砍掉了什么、保住了什么？',
+      4: '现在三件事同时到期、资源只够做一件，请给出你的完整决策：依据什么排序、怎么和各方交代、如何补救被延后的事？',
+    },
+  },
+  {
+    id: 'learning', keywords: ['学习', '自学', '成长', '进步', '培训', '请教', '复盘', '总结', '改进', '反思'],
+    follow: {
+      1: '你最近学会了什么新东西？是怎么学的？',
+      2: '遇到不会的东西，你一般怎么上手？举一个具体的例子。',
+      3: '请说一次你从失败或批评中学到东西的经历：你改变了什么做法，后来验证有效吗？',
+      4: '你说你学习能力强。请给出证据：多久学会了什么、用到哪里、产生了什么可验证的结果？',
+    },
+  },
+  {
+    id: 'problem', keywords: ['困难', '解决', '处理', '应对', '突发', '紧急', '排查', '办法'],
+    follow: {
+      1: '你刚才提到的这个困难，最后是怎么解决的？能简单说说吗？',
+      2: '解决这个问题时，你第一步做了什么？为什么先做这一步？',
+      3: '请还原一次你处理突发问题的过程：你怎么判断严重程度、先做什么、找谁帮忙、结果如何？',
+      4: '如果同样的问题再来一次且更严重，你的处理方案哪里会失效？请给出你的应急顺序和止损办法。',
+    },
+  },
+  {
+    id: 'service', keywords: ['客户', '服务', '用户', '接待', '投诉', '需求', '满意', '耐心'],
+    follow: {
+      1: '你接触过客户或服务对象吗？能说说你印象最深的一次吗？',
+      2: '对方不满意或者提出额外要求时，你是怎么处理的？',
+      3: '请举一次你化解投诉或不满的经历：你先做了什么、怎么安抚、最后怎么解决？',
+      4: '现在对方情绪激动且要求超出你的权限，请给出你的处理顺序：先说什么、找谁、底线在哪、如何收尾？',
+    },
+  },
+  {
+    id: 'office', keywords: ['表格', 'excel', '文档', '报表', '整理', '核对', '归档', '会议', '纪要', 'word', 'ppt'],
+    follow: {
+      1: '你平时用表格或文档处理过什么事情？能举一个具体的例子吗？',
+      2: '你怎么保证整理出来的数据或文件不出错？有没有核对的习惯？',
+      3: '请说一次你发现并纠正数据或文档错误的经历：你怎么发现的、怎么补救、之后怎么防？',
+      4: '现在一份要上报的报表发现多处数据对不上、时间只剩一小时，请给出你的处理步骤和核对机制。',
+    },
+  },
+  {
+    id: 'ownership', keywords: ['责任', '负责', '认真', '细心', '主动', '坚持', '踏实', '诚信', '守时'],
+    follow: {
+      1: '能举一个小例子，说明你这一点吗？',
+      2: '你说你很有责任心，有没有一件事能证明？当时你做了什么？',
+      3: '请给出一个具体事例：你在没人要求的情况下主动多做了什么，结果如何？',
+      4: '形容词不算证据。请给出一件可验证的事：时间、你做了什么、别人怎么评价、结果是什么？',
+    },
+  },
+]
+
+export const topicLibrary = (role = '') => {
+  const kind = roleKind(role)
+  if (kind === 'nontech') return NON_TECH_TOPICS
+  if (kind === 'general' && role) return GENERAL_TOPICS
+  return TECH_TOPICS
+}
+
+// 通用高频问题库（蒸馏自网上真实面试官/HR 高频问题清单：自我介绍、优缺点、职业规划、
+// 求职动机、冲突处理、紧急取舍、情景应变、挫折复盘等）。本地引擎按插槽穿插，远程提示词注入参考。
+export const GENERAL_QUESTIONS = [
+  { id: 'strength', text: '聊聊你自己：你觉得自己最大的优点是什么？能举一个具体的例子说明吗？' },
+  { id: 'weakness', text: '你觉得自己最大的缺点是什么？有没有影响过你的学习或工作，你是怎么改进的？' },
+  { id: 'career', text: '你对未来三到五年有什么职业规划？为什么这样规划？' },
+  { id: 'conflict', text: '如果你和同事或上级意见不一致，甚至发生矛盾，你会怎么处理？最好举一个你经历过的例子。' },
+  { id: 'motivation', text: '你为什么选择应聘这个岗位？说说你的理由。', companyText: '你为什么选择我们公司？对这个岗位你有什么了解？' },
+  { id: 'pressure', text: '如果手头来了紧急任务，但你已经有其他安排，你会怎么取舍？' },
+  { id: 'crisis', text: '假设你负责的事情突然出了重大问题，你会怎么处理？' },
+  { id: 'setback', text: '说说你遇到过的一次挫折或失败，你是怎么走出来的？' },
+  { id: 'growth', text: '你希望在这个岗位上获得哪些锻炼和成长？' },
+  { id: 'onboard', text: '如果录用你，你打算怎么开展前三个月的工作？' },
+]
+// 识别通用/行为类问题（含远程模型的改写变体），用于评分与诊断切换，避免用技术指标衡量通用回答
+const GENERAL_Q_RE = /(自我介绍|优点和缺点|最大的优点|最大的缺点|你的优缺点|职业规划|三到五年|为什么选择(我们|这个岗位|应聘)|为什么应聘|求职动机|和同事|和上级|意见不一致|发生矛盾|团队冲突|紧急任务|突然出了重大问题|挫折或失败|最大的挫折|锻炼和成长|怎么开展工作|如何开展工作|还有什么问题|想问我的|期望的薪资|如何看待加班|应对工作压力)/
+export const isGeneralQuestion = (text = '') => {
+  const value = String(text || '')
+  if (!value) return false
+  if (GENERAL_QUESTIONS.some((g) => g.text === value || (g.companyText && g.companyText === value))) return true
+  return GENERAL_Q_RE.test(value)
+}
 
 const GENERIC_PROBES = {
   duty: {
@@ -291,15 +395,17 @@ const topicKeywordRe = (keyword) => {
     ? new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, 'i')
     : new RegExp(escaped, 'i')
 }
+const detectTopicsIn = (text, library) => library.filter((topic) => topic.keywords.some((keyword) => topicKeywordRe(keyword).test(text))).map((topic) => topic.id)
 export function detectTopics(text, role = '') {
-  return topicLibrary(role).filter((topic) => topic.keywords.some((keyword) => topicKeywordRe(keyword).test(text))).map((topic) => topic.id)
+  return detectTopicsIn(text, topicLibrary(role))
 }
 
 const STRUCTURE_MARKERS = ['首先', '其次', '然后', '接着', '最后', '第一', '第二', '一方面', '另一方面', '总的来说', '综上', '因为', '所以', '因此', '于是', '最终']
 const BASE_DEPTH = ['取舍', '权衡', '原理', '为什么', '对比', '相比', '代价', '瓶颈', '验证', '复盘']
 const TECH_DEPTH = ['一致性', '降级', '兜底', '压测', '监控', '告警']
 const NON_TECH_DEPTH = ['优先级', '调研', '假设', '归因', '迭代', '转化', '留存', 'roi']
-const depthMarkers = (role) => BASE_DEPTH.concat(isNonTechRole(role) ? NON_TECH_DEPTH : TECH_DEPTH)
+const GENERAL_DEPTH = ['优先级', '复盘', '改进', '协作', '沟通', '主动', '责任', '比如', '例如', '有一次', '那次', '当时', '结果', '验证']
+const depthMarkers = (role) => BASE_DEPTH.concat(isNonTechRole(role) ? NON_TECH_DEPTH : roleKind(role) === 'general' && role ? GENERAL_DEPTH : TECH_DEPTH)
 
 // 量化指标：排除年份（如「2023年」），避免把时间当成绩
 const METRIC_RE = /(\d+(\.\d+)?\s*(%|％|ms|毫秒|秒|s\b|倍|万|亿|qps|tps|条|次|人|天|小时))|(\d{2,}(?!\d)(?!\s*年))/i
@@ -328,10 +434,10 @@ function detectNonAnswer(text) {
 
 // 功能词：正常语句中高频出现的虚词/代词/动词，用于衡量回答是否成句（堆砌检测用）
 const FUNCTION_RE = /(的|了|我|你|他|她|它|是|在|和|与|及|或|但|而|就|都|也|把|被|让|给|对|从|到|向|按|根据|通过|使用|负责|采用|实现|因为|所以|当时|我们|你们|做|用|去|来|过|着|等|很|更|最)/g
-function keywordCoverage(text, topics, role) {
+function keywordCoverage(text, topics, library) {
   const lower = text.toLowerCase()
   let covered = 0
-  for (const topic of topicLibrary(role)) {
+  for (const topic of library) {
     if (!topics.includes(topic.id)) continue
     for (const keyword of topic.keywords) {
       let idx = lower.indexOf(keyword)
@@ -347,32 +453,38 @@ function keywordCoverage(text, topics, role) {
 }
 // 关键词堆砌：主题词密集，且功能词与句读占比都稀疏（正常语句应有足够功能词和标点）。
 // 不再因出现「首先/取舍」等结构词或深度词就短路——堆砌样例加一个结构词仍会被识别。
-function detectStuffing(text, topics, role) {
+function detectStuffing(text, topics, library) {
   if (topics.length < 2) return false
-  const density = keywordCoverage(text, topics, role) / Math.max(1, text.length)
+  const density = keywordCoverage(text, topics, library) / Math.max(1, text.length)
   if (density < 0.35) return false
   const functionRatio = (text.match(FUNCTION_RE) || []).length / Math.max(1, text.length)
   const punctRatio = (text.match(/[，。！？；、,.!?;]/g) || []).length / Math.max(1, text.length)
   return functionRatio < 0.06 && punctRatio < 0.08
 }
 
-// 回答质量 0-100：长度、专业主题、结构、量化、深度；敷衍与堆砌强制压分
-export function answerQuality(text, role = '') {
+// 回答质量 0-100：长度、专业主题、结构、量化、深度；敷衍与堆砌强制压分。
+// 传入 question 时按问题类型切换度量：通用/行为类问题用通用素质主题与深度信号，
+// 不再要求技术关键词/工程原理，真诚具体的非技术回答也能拿到合理分数。
+export function answerQuality(text, role = '', question = '') {
   const trimmed = text.trim()
   const length = trimmed.length
-  const topics = detectTopics(trimmed, role)
+  const general = isGeneralQuestion(question)
+  const library = general ? GENERAL_TOPICS : topicLibrary(role)
+  const topics = detectTopicsIn(trimmed, library)
   const lower = trimmed.toLowerCase()
   const structure = STRUCTURE_MARKERS.filter((m) => trimmed.includes(m)).length
-  const depth = depthMarkers(role).filter((m) => lower.includes(m)).length
+  const depth = (general ? BASE_DEPTH.concat(GENERAL_DEPTH) : depthMarkers(role)).filter((m) => lower.includes(m)).length
   const metrics = (trimmed.match(new RegExp(METRIC_RE.source, 'gi')) || []).length
   const evasive = detectEvasive(trimmed) || detectNonAnswer(trimmed)
-  const stuffing = !evasive && detectStuffing(trimmed, topics, role)
+  const stuffing = !evasive && detectStuffing(trimmed, topics, library)
   const lengthScore = length < 20 ? 8 : length < 50 ? 22 : length < 120 ? 34 : length <= 400 ? 40 : 32
   let score = Math.min(100, lengthScore + Math.min(20, topics.length * 7) + Math.min(16, structure * 5) + Math.min(12, metrics * 4) + Math.min(12, depth * 3))
   if (evasive) score = Math.min(score, 8)
   else if (stuffing) score = Math.min(score, 30)
   // 简洁但切题保底：一句话正确答案（如「乐观锁」「用了redis」）不应被长度/关键词计量压到谷底
   else if (length < 120 && topics.length) score = Math.max(score, Math.min(74, 58 + topics.length * 6 + Math.min(4, depth * 2)))
+  // 通用问题保底：认真作答的短回答（无技术关键词）不被技术指标压分，敷衍/堆砌仍强制压分
+  else if (general && length >= 20 && length < 120) score = Math.max(score, Math.min(74, 55 + topics.length * 6 + Math.min(6, depth * 2)))
   return { score, length, topics, structure, depth, metrics, evasive, stuffing }
 }
 
@@ -402,46 +514,28 @@ function contextPrefix(settings) {
     : ''
 }
 
-function pickProject(summary) {
-  return summary.projects?.find((p) => p.name && p.name !== '未提及') || null
-}
-
-// 首个问题：优先关联简历中最具体的项目；无项目时围绕目标岗位提问，不强行要求代表性项目
+// 首个问题：真实面试官开场 = 问候 + 请候选人自我介绍（聚焦岗位相关经历），
+// 不一上来就追问项目/技术细节；经历深挖留给自我介绍之后的追问。
 export function firstQuestion(summary, settings, tier, roleBrief = null) {
   const prefix = contextPrefix(settings)
-  const project = pickProject(summary)
-  const skill = rankSkillsForRole(summary.skills, resolveRole(summary, settings))[0]
-  const designWord = isNonTechRole(resolveRole(summary, settings)) ? '方案设计' : '技术设计'
+  const roleLabel = resolveRole(summary, settings)
+  const roleHint = roleLabel ? `你应聘的是「${roleLabel}」岗位。` : ''
+  const dutyHint = roleBrief?.duties?.length ? `这个岗位日常涉及${roleBrief.duties[0]}等事务。` : ''
   const opening = tier === 4
     ? '你好，我是今天的面试官。先说好，我说话难听，答得不好我会直接说「对不起，下一位」，但我会再给你机会。我们开始。'
     : tier === 3
-      ? '你好，我是今天的面试官。时间有限，我不喜欢绕弯子，我们直接开始。'
+      ? '你好，我是今天的面试官。时间有限，我不喜欢绕弯子。'
       : tier === 1
-        ? '你好，我是今天的面试官。别紧张，我们先从你熟悉的经历聊起。'
+        ? '你好，我是今天的面试官。别紧张，我们先随便聊聊。'
         : '你好，我是今天的面试官，简历我已经看过了。'
-
-  if (project) {
-    const core = tier === 1
-      ? `你在简历里写了「${project.name}」。能先简单介绍一下这个项目是做什么的、你在里面负责什么吗？`
-      : tier === 2
-        ? `你在简历中提到「${project.name}」。请具体说说你负责的部分，以及其中最关键的一个${designWord}。`
-        : tier === 3
-          ? `简历里的「${project.name}」，请直接讲你负责的核心链路：你做了哪个关键设计、为什么这样设计、放弃了什么替代方案？`
-          : `我只给你两分钟：讲清楚「${project.name}」里你个人负责的核心设计、它解决的真实瓶颈，以及一个你事后认为做错了的决定。开始。`
-    return `${opening}${prefix}${core}`
-  }
-  // 简历无具体项目：围绕目标岗位的核心能力提问，可结合简历技能，不强行要求候选人介绍代表性项目
-  const roleLabel = resolveRole(summary, settings) || '目标岗位'
-  const skillPart = skill ? `你的简历列出了 ${skill}。` : ''
-  const dutyHint = roleBrief?.duties?.length ? `这个岗位日常涉及${roleBrief.duties[0]}等事务。` : ''
-  const core = tier === 1
-    ? `${skillPart}${dutyHint}我们先聊聊岗位本身：你应聘的是「${roleLabel}」，能说说你理解这个岗位主要解决什么问题、需要哪些核心能力吗？`
-    : tier === 2
-      ? `${skillPart}${dutyHint}请谈谈你认为「${roleLabel}」这个岗位最核心的专业能力是什么，你目前具备哪些、还在补哪些。`
-      : tier === 3
-        ? `${skillPart}${dutyHint}直接切入岗位：你认为「${roleLabel}」最难胜任的部分是什么？你凭什么觉得自己能做好？`
-        : `${skillPart}${dutyHint}我只给你两分钟：说清楚「${roleLabel}」的核心挑战，以及你针对这些挑战做过哪些准备。开始。`
-  return `${opening}${prefix}${core}`
+  const core = tier === 4
+    ? '先做个自我介绍。一分钟说清楚你是谁、做过什么、凭什么胜任这个岗位。开始。'
+    : tier === 3
+      ? '先做个自我介绍。一分钟，挑与岗位相关的经历讲重点，不要复述简历。'
+      : tier === 1
+        ? '先请你做一个简单的自我介绍，说说你的背景和你最想让我了解的经历，慢慢来没关系。'
+        : '先请你做一个简单的自我介绍，重点说说与岗位相关的背景和经历，一两分钟就可以。'
+  return `${opening}${prefix}${roleHint}${dutyHint}${core}`
 }
 
 function validProjects(summary) {
@@ -462,10 +556,12 @@ function nextExperience(summary, asked) {
   return null
 }
 
-function transitionQuestion(exp, tier) {
-  const lead = tier >= 3 ? '直接换个话题。' : '我们换个话题。'
+function transitionQuestion(exp, tier, first = false) {
+  const lead = first
+    ? (tier >= 3 ? '直接进经历环节。' : '好的，接下来聊聊你的经历。')
+    : (tier >= 3 ? '直接换个话题。' : '我们换个话题。')
   return exp.kind === 'project'
-    ? `${lead}简历里还有「${exp.name}」。请说说这个项目解决什么问题、你负责哪部分，以及一个你做出的关键决定。`
+    ? `${lead}${first ? '简历里的' : '简历里还有'}「${exp.name}」。请说说这个项目解决什么问题、你负责哪部分，以及一个你做出的关键决定。`
     : `${lead}你在「${exp.name}」的经历我也看到了。请说说你在那里具体负责什么、最有代表性的一件事是什么。`
 }
 
@@ -476,6 +572,17 @@ function basicsQuestion(summary, asked, role = '') {
   return `聊完经历，我想了解你的基础。你的简历列出了 ${skill}，请结合一个真实场景说说你用它解决过什么问题、踩过什么坑。`
 }
 
+// 出题配比：按岗位类型限定技术题比例并强制穿插通用高频题，供本地与远程共用。
+// 非技术岗禁止工程实现/技术原理类追问；通用岗以行为面试为主；技术岗技术深挖不超过一半。
+function compositionNote(role) {
+  const kind = roleKind(role)
+  const quota = kind === 'tech' ? 2 : 3
+  const base = `整场面试须穿插约 ${quota} 个通用高频问题（优缺点、职业规划、冲突处理、求职动机、情景应变等），不要全程只问专业/技术题。`
+  if (kind === 'nontech') return `${base}本岗位为非技术岗：禁止追问编程、算法、工程实现、技术原理类问题；专业问题只围绕岗位实际职责（办公事务、文档处理、数据整理、沟通协调、业务执行等）。`
+  if (kind === 'general') return `${base}岗位类型不明确：以通用素质与行为面试为主，专业问题只围绕简历与岗位职责参考中真实出现的内容，不要主动深挖工程技术原理。`
+  return `${base}技术深挖类问题不超过总问题数的一半，其余用行为/通用问题考察协作、执行、学习与解决问题能力。`
+}
+
 // 面试计划阶段：供本地追问与远程提示词共用，保证两条路径节奏一致。
 // askedCount = 已生成的问题数；基础问题最多 3 个，已问 ≥8 问后进入收尾。
 export function interviewPlanNote(askedCount, summary, settings) {
@@ -483,32 +590,38 @@ export function interviewPlanNote(askedCount, summary, settings) {
   if (askedCount >= 8) {
     return `当前是第 ${round} 问，已进入收尾阶段：请只提出最后一个收尾问题（回顾整场面试，询问候选人还有哪些未展示的优势或想问的问题），不要再开启新话题，也不要重复之前的问题。`
   }
+  const mix = `\n出题配比：${compositionNote(resolveRole(summary, settings))}`
+  const roleLabel = resolveRole(summary, settings) || '目标岗位'
+  // 第 1 问固定为真实面试官开场：问候 + 自我介绍，不直接追问项目/技术
+  if (askedCount === 0) {
+    return `当前是第 1 问：开场问候后先请候选人做自我介绍（聚焦与目标岗位「${roleLabel}」相关的背景与经历），不要直接追问项目或技术细节；简历未列出具体项目时，不要强行要求候选人介绍一个代表性项目。${mix}`
+  }
   const projects = validProjects(summary)
   // 简历无具体项目：围绕目标岗位与技能提问，不强行要求候选人介绍代表性项目
   if (!projects.length) {
-    const roleLabel = resolveRole(summary, settings) || '目标岗位'
     const skills = rankSkillsForRole(summary?.skills, resolveRole(summary, settings)).slice(0, 3)
     const skillNote = skills.length ? `，可结合与岗位相关的技能（${skills.join('、')}）` : ''
     if (askedCount < 3) {
-      return `当前是第 ${round} 问。简历未列出具体项目，请不要强行要求候选人介绍一个代表性项目；请围绕目标岗位「${roleLabel}」所需的核心能力提问${skillNote}，考察其对岗位的理解、相关基础知识与解决问题的思路。`
+      return `当前是第 ${round} 问。自我介绍已完成；简历未列出具体项目，请不要强行要求候选人介绍一个代表性项目；请围绕目标岗位「${roleLabel}」所需的核心能力提问${skillNote}，考察其对岗位的理解、相关基础知识与解决问题的思路。${mix}`
     }
     if (askedCount < 5) {
-      return `当前是第 ${round} 问。简历无具体项目，请继续围绕目标岗位「${roleLabel}」的专业能力深入追问（原理、取舍、验证），不要切换到不存在的项目经历。`
+      return `当前是第 ${round} 问。简历无具体项目，请继续围绕目标岗位「${roleLabel}」的专业能力深入追问（做法、取舍、验证），不要切换到不存在的项目经历。${mix}`
     }
-    return `当前是第 ${round} 问，处于基础/技能阶段（基础问题最多 3 个）：可考察一项核心技能的基础理解；接近 8 问后请准备收尾。`
+    return `当前是第 ${round} 问，处于基础/技能阶段（基础问题最多 3 个）：可考察一项核心技能的基础理解；接近 8 问后请准备收尾。${mix}`
   }
   if (askedCount < 3) {
-    return `当前是第 ${round} 问，处于首个项目深挖阶段（最多 3 问）：请围绕「${projects[0]?.name || '代表性项目'}」继续追问细节。`
+    return `当前是第 ${round} 问：自我介绍已完成，请进入简历经历深挖（首段经历最多 3 问）：围绕「${projects[0]?.name || '代表性项目'}」追问细节，可结合候选人自我介绍中提到的点。${mix}`
   }
   if (askedCount < 5) {
-    return `当前是第 ${round} 问：请过渡到简历中的其他项目或实习/工作经历提问，不要只盯着第一个项目。`
+    return `当前是第 ${round} 问：请过渡到简历中的其他项目或实习/工作经历提问，不要只盯着第一个项目。${mix}`
   }
-  return `当前是第 ${round} 问，处于基础/技能阶段（基础问题最多 3 个）：可考察一项核心技能的基础理解；接近 8 问后请准备收尾。`
+  return `当前是第 ${round} 问，处于基础/技能阶段（基础问题最多 3 个）：可考察一项核心技能的基础理解；接近 8 问后请准备收尾。${mix}`
 }
 
 // 上下文追问 + 面试计划：项目深挖（≤3 问）→ 换项目/实习 → 基础/技能（≤3 问）→ 兜底池 → 收尾（≥8 问）；全程去重，收尾只问一次
 export function followUp({ summary, settings, tier, answer, quality, asked }) {
   const role = resolveRole(summary, settings)
+  const kind = roleKind(role)
   const library = topicLibrary(role)
   const topics = quality.topics.length ? quality.topics : detectTopics(answer, role)
   const texts = [...asked]
@@ -522,28 +635,52 @@ export function followUp({ summary, settings, tier, answer, quality, asked }) {
     if (topic) candidates.push({ text: topic.follow[tier], topic: topicId })
   }
 
-  const probeOrder = quality.length < 50
+  // 非技术/通用岗不追问底层原理与高并发边界等工程向问题，只保留行为/通用追问角度
+  const soft = kind !== 'tech'
+  const probeOrder = (quality.length < 50
     ? ['clarify', 'duty', 'result', 'tradeoff', 'retro']
     : quality.metrics === 0
       ? ['result', 'duty', 'tradeoff', 'clarify', 'principle', 'boundary', 'retro']
       : ['duty', 'tradeoff', 'result', 'clarify', 'principle', 'boundary', 'retro']
+  ).filter((p) => !soft || (p !== 'principle' && p !== 'boundary'))
   for (const probe of probeOrder) {
     candidates.push({ text: GENERIC_PROBES[probe][tier], topic: probe })
   }
   const fresh = candidates.find((c) => !asked.has(c.text))
+  const freshTopic = candidates.find((c) => library.some((t) => t.id === c.topic) && !asked.has(c.text))
 
-  // 用 asked 推断当前处于深挖窗口还是该切换经历：首段经历 3 问，之后每段经历过渡问 + 2 问深挖
-  const transitionIdx = texts.reduce((last, t, i) => (t.includes('换个话题') ? i : last), -1)
-  const sinceTransition = texts.length - (transitionIdx + 1)
-  const inDeepDive = transitionIdx === -1 ? texts.length < 3 : sinceTransition < 2
+  // 通用高频问题插槽（第 4/6/7/8 问附近）：技术岗穿插 2 个、非技术/通用岗 3 个，模拟真实面试官节奏。
+  // 前段插槽优先承接候选人回答中的专业主题；后段插槽（≥6 问）保证通用题落地，不被专业追问挤掉。
+  const hrQuota = kind === 'tech' ? 2 : 3
+  const hrAsked = texts.filter((t) => isGeneralQuestion(t)).length
+  if ([3, 5, 6, 7].includes(asked.size) && hrAsked < hrQuota && (!freshTopic || asked.size >= 6)) {
+    const hrTexts = GENERAL_QUESTIONS.map((g) => (settings.companyMode === 'company' && settings.company && g.companyText ? g.companyText : g.text))
+    const hr = hrTexts.find((t) => !asked.has(t))
+    if (hr) return { text: hr, topic: 'general' }
+  }
+
+  // 经历推进：自我介绍后（第 2 问）优先承接自我介绍中提到的专业点，否则进入首段经历；
+  // 之后每 3 问切换下一段未问到的经历；无经历简历聊岗位理解，不强行要求代表性项目
   const exp = nextExperience(summary, asked)
-
-  if (inDeepDive && fresh) return fresh
-  if (!inDeepDive && exp) {
+  if (asked.size === 1) {
+    if (freshTopic) return freshTopic
+    if (exp) {
+      const text = transitionQuestion(exp, tier, true)
+      if (!asked.has(text)) return { text, topic: 'transition' }
+    } else {
+      const roleText = `好的，接下来聊聊岗位本身：你认为「${role || '目标岗位'}」日常主要解决什么问题？你为此做过哪些准备？`
+      if (!asked.has(roleText)) return { text: roleText, topic: 'role' }
+    }
+  }
+  if (exp && [4, 7].includes(asked.size)) {
     const text = transitionQuestion(exp, tier)
     if (!asked.has(text)) return { text, topic: 'transition' }
   }
   if (fresh) return fresh
+  if (exp) {
+    const text = transitionQuestion(exp, tier)
+    if (!asked.has(text)) return { text, topic: 'transition' }
+  }
 
   // 基础/技能问题最多 3 个，避免收尾前出现一串句式相同、只换技能名的基础问
   const basicsCount = texts.filter((t) => t.includes('我想了解你的基础')).length
@@ -554,7 +691,9 @@ export function followUp({ summary, settings, tier, answer, quality, asked }) {
 
   const fallback = FALLBACK_PROBES.find((t) => !asked.has(t))
   if (fallback) return { text: fallback, topic: 'fallback' }
-  return { text: CLOSING_QUESTION, topic: 'closing' }
+  // 未达收尾轮数（≥8）时不提前结束：轮换通用追问继续深挖
+  const rotate = GENERIC_PROBES[probeOrder[asked.size % probeOrder.length]][tier]
+  return { text: rotate, topic: 'fallback' }
 }
 
 const clamp = (value) => Math.max(0, Math.min(100, Math.round(value)))
@@ -585,6 +724,7 @@ function roundContributions(q) {
 
 // 证据化评分：逐轮强度加权 + 可选远程语义评估融合；每个维度附计算依据与对话证据
 export function scoreSession(rounds, settings, finalTier, summary, assessments = null) {
+  if (!rounds.length) return { insufficient: true }
   const byRound = new Map()
   if (Array.isArray(assessments)) {
     for (const a of assessments) {
@@ -617,6 +757,9 @@ export function scoreSession(rounds, settings, finalTier, summary, assessments =
   const rawTechnical = clamp(20 + wavg(contribs.map((c) => c.tech)))
   const rawExpression = clamp(25 + wavg(contribs.map((c) => c.expr)))
   const rawResilience = clamp(25 + wavg(contribs.map((c) => c.res)) + Math.min(8, Math.max(0, rounds.length - 1) * 2))
+  // 五维画像另两维：量化证据与结构条理，按逐轮量化/结构信号均值计量
+  const rawQuantification = clamp(15 + avg(effective.map((r) => Math.min(85, r.quality.metrics * 45))))
+  const rawStructure = clamp(15 + avg(effective.map((r) => Math.min(85, r.quality.structure * 28))))
 
   // 档位作为最终分的加成与上限：高档位答好加分、低档位设分数上限，
   // 使同样回答在高档位得分更高，好坏混合时小白档不再反而偏高（权重归一化会抵消档位效应，故在此显式建模）。
@@ -627,6 +770,8 @@ export function scoreSession(rounds, settings, finalTier, summary, assessments =
   const technical = applyTier(rawTechnical)
   const expression = applyTier(rawExpression)
   const resilience = applyTier(rawResilience)
+  const quantification = applyTier(rawQuantification)
+  const structure = applyTier(rawStructure)
 
   const role = resolveRole(summary, settings)
   const metricExamples = isNonTechRole(role) ? '人数、份数、差错率、耗时' : '延迟、成功率、转化率'
@@ -719,7 +864,7 @@ export function scoreSession(rounds, settings, finalTier, summary, assessments =
 
   return {
     insufficient: false,
-    scores: { technical, expression, resilience },
+    scores: { technical, expression, resilience, quantification, structure },
     evidence,
     highlights,
     improvements,
@@ -736,50 +881,29 @@ export function scoreSession(rounds, settings, finalTier, summary, assessments =
   }
 }
 
-// 录用判定（练习激励）：综合分 = 专业能力 50% + 表达能力 25% + 抗压能力 25%，
-// 达到录用线即给出「恭喜你成功入职」祝贺，未达线显示差距与鼓励。仅用于练习反馈，不代表真实招聘结论。
-export const HIRE_LINE = 70
-
-export function hireVerdict(scores, role = '') {
-  const overall = clamp(0.5 * scores.technical + 0.25 * scores.expression + 0.25 * scores.resilience)
-  const hired = overall >= HIRE_LINE
-  const gap = Math.max(0, HIRE_LINE - overall)
-  const target = role || '目标岗位'
-  return {
-    hired,
-    overall,
-    line: HIRE_LINE,
-    gap,
-    title: hired ? `恭喜你成功入职「${target}」` : `距录用线还差 ${gap} 分`,
-    message: hired
-      ? `综合表现 ${overall} 分，达到录用线 ${HIRE_LINE} 分。教练认为你已具备胜任该岗位的能力，保持这个状态去真实面试吧。`
-      : `综合表现 ${overall} 分，录用线为 ${HIRE_LINE} 分。按下方优先改进点补齐短板，下一轮练习就能跨过这条线。`,
-  }
-}
-
-// 满意度进度条（面试激励）：初始 50，随每轮回答质量即时涨跌，
-// 满 100 自动结束面试并触发「恭喜你被入职了」烟花庆祝。仅用于练习反馈，不参与报告评分。
+// The legacy quality counter is used only by the scripted demo, not as a hiring signal.
 export const SATISFACTION_START = 50
 export const SATISFACTION_MAX = 100
 
-// 满意度涨跌有区分度：扎实（≥80）大涨、良好（65–79）小涨、一般（50–64）微涨、
-// 空泛/承认无经验（40–49）停滞轻扣、差（<40）扣——不再「只要成句就一直加分」。
-// 小白档（tier 1）以鼓励为主、明显更宽松：认真作答即较快加分，简短切题也能稳步推进，
-// 敷衍/堆砌只轻扣，让学生更少轮次即可建立信心、达到满分。
+// 满意度涨跌有区分度且节奏放缓：扎实（≥80）+8、良好（65–79）+5、一般（50–64）+2、
+// 空泛/承认无经验（40–49）-4、差（<40）-8——从 50 起需约 7 轮扎实回答才满，
+// 避免两三轮爆满；满分即触发自动录用结束面试。
+// 小白档（tier 1）以鼓励为主但同样放缓：+10/+7/+4/+2/+1，认真短答不扣分，
+// 敷衍/堆砌只轻扣；约 5 轮扎实回答可满，保留信心建立节奏。
 export function satisfactionDelta(quality, tier = 2) {
   if (tier <= 1) {
     if (quality.evasive) return -3
     if (quality.stuffing) return -2
-    if (quality.score >= 80) return 25
-    if (quality.score >= 65) return 18
-    if (quality.score >= 50) return 12
-    if (quality.score >= 40) return 6
-    return 4
+    if (quality.score >= 80) return 10
+    if (quality.score >= 65) return 7
+    if (quality.score >= 50) return 4
+    if (quality.score >= 40) return 2
+    return 1
   }
   if (quality.evasive) return -15
   if (quality.stuffing) return -8
-  if (quality.score >= 80) return 15
-  if (quality.score >= 65) return 8
+  if (quality.score >= 80) return 8
+  if (quality.score >= 65) return 5
   if (quality.score >= 50) return 2
   if (quality.score >= 40) return -4
   return -8

@@ -68,7 +68,7 @@ while ($true) {
   Write-Host '------------------------------------------------------------'
   Write-Host ' 请选择后端模式：'
   Write-Host '   [1] 本地后端    本机启动后端 :8081 + 前端 :4174'
-  Write-Host '   [2] 服务器后端  前端 :4174 代理到 59.110.70.148:8081'
+  Write-Host '   [2] 服务器后端  前端 :4174 代理到你指定的 HTTPS 服务器'
   Write-Host '   [3] 重新构建部署 npm run build'
   Write-Host '   [0] 退出'
   Write-Host '------------------------------------------------------------'
@@ -82,12 +82,24 @@ while ($true) {
     Read-Host '按回车继续'
     continue
   }
+  $target = $null
+  if ($choice -eq '2') {
+    $inputOrigin = Read-Host '输入服务器 HTTPS 源地址（例如 https://example.com，不含路径）'
+    if (-not [System.Uri]::TryCreate($inputOrigin, [System.UriKind]::Absolute, [ref]$target) -or
+        $target.Scheme -ne 'https' -or -not $target.Host -or $target.UserInfo -or
+        $target.AbsolutePath -ne '/' -or $target.Query -or $target.Fragment) {
+      Write-Host '[错误] 请输入有效的 HTTPS 源地址，不含账号信息、路径、查询或片段。' -ForegroundColor Yellow
+      continue
+    }
+  }
   if ($choice -eq '1' -or $choice -eq '2') { break }
   Write-Host '无效选项，请重新输入。' -ForegroundColor Yellow
 }
 
 if ($choice -eq '1') {
-  $env:API_TARGET = 'http://localhost:8081'
+  $env:API_TARGET = 'http://127.0.0.1:8081'
+  if (-not $env:OFFER_CATCHER_RENDER_RESUME) { $env:OFFER_CATCHER_RENDER_RESUME = '1' }
+  if (-not $env:ADMIN_PASSWORD) { $env:ADMIN_PASSWORD = 'OfferCatcher@2026' }
   Write-Host '[..] 启动本地后端 http://localhost:8081 ...'
   Start-Process cmd -ArgumentList '/k', 'node server/index.mjs' -WorkingDirectory $web
   Start-Sleep -Seconds 2
@@ -100,16 +112,17 @@ if ($choice -eq '1') {
   Write-Host '     前端 http://localhost:4174'
   Write-Host '     后端 http://localhost:8081'
   Write-Host '     关闭 OC-Backend / OC-Frontend 窗口即可停止服务。'
+  Write-Host "     管理员密码 $env:ADMIN_PASSWORD"
 } else {
-  $env:API_TARGET = 'http://59.110.70.148:8081'
-  Write-Host '[..] 启动前端 http://localhost:4174  代理到服务器后端 ...'
+  $env:API_TARGET = $target.GetLeftPart([System.UriPartial]::Authority)
+  Write-Host '[..] 启动前端 http://localhost:4174  代理到指定的 HTTPS 服务器 ...'
   Start-Process cmd -ArgumentList '/k', 'npm run preview -- --port 4174 --strictPort' -WorkingDirectory $web
   Wait-Ready
   Start-Process 'http://localhost:4174'
   Write-Host ''
   Write-Host '[OK] 服务器模式已启动'
   Write-Host '     前端 http://localhost:4174'
-  Write-Host '     后端 http://59.110.70.148:8081'
+  Write-Host "     后端 $env:API_TARGET"
   Write-Host '     需确保服务器在线；关闭 OC-Frontend 窗口即可停止。'
 }
 Read-Host '按回车退出'

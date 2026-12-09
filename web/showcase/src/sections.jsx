@@ -8,7 +8,7 @@ import {
   Reveal, SplitText, BlurText, GradientText, ShinyText, CountUp, Typewriter, RotatingText,
 } from './anim'
 import {
-  SpotlightCard, Waveform, ScoreBars, RadarMini, TemplateStack, DifficultyMock,
+  SpotlightCard, Waveform, TemplateStack, DifficultyMock,
   ParseMock, EngineFusion, ConfettiMini, StarRewrite,
 } from './cards'
 
@@ -35,7 +35,7 @@ export function Nav() {
         <nav className="nav-links" aria-label="页面导航">
           <a href="#features">功能</a>
           <a href="#workflow">流程</a>
-          <a href="#proof">评分</a>
+          <a href="#proof">复盘</a>
         </nav>
         <a className="btn btn-primary btn-sm" href={PRODUCT_URL} target="_blank" rel="noreferrer">
           打开产品 <ArrowUpRight size={15} />
@@ -114,14 +114,8 @@ function HeroVisual() {
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.8, ease: EASE, delay: 0.55 }}
       >
-        <span className="hv-score-title">回答评估 · 实时</span>
-        <ScoreBars
-          scores={[
-            { label: '专业', value: 86, color: 'var(--accent)' },
-            { label: '表达', value: 78, color: '#d09b55' },
-            { label: '抗压', value: 82, color: 'var(--coach)' },
-          ]}
-        />
+        <span className="hv-score-title">同题对照</span>
+        <p className="card-desc">这次补上了验证方法：「比较命中率与回源次数」。</p>
       </motion.div>
 
       <motion.div
@@ -166,7 +160,7 @@ export function Hero() {
             </span>
           </h1>
           <Reveal delay={0.55}>
-            <p className="hero-sub">上传简历，AI 面试官定向提问；教练用证据复盘，把回答打磨到录取线。</p>
+            <p className="hero-sub">用简历和真实职位描述练一场，选一道题再答。对照两次原话，看看说清了什么。</p>
           </Reveal>
           <Reveal delay={0.64}>
             <p className="hero-roles">为 <RotatingText words={['前端', '后端', '产品', '运营', '数据', '测试']} /> 岗位定向出题</p>
@@ -192,7 +186,7 @@ export function Hero() {
 }
 
 /* ---------------- Keyword marquee ---------------- */
-const KEYWORDS = ['简历定向提问', '157 款 Word 模板', '5 档面试难度', '证据化复盘', 'STAR 重写', '三维能力评分', '录用庆祝彩蛋', '本地隐私优先']
+const KEYWORDS = ['简历定向提问', '157 款 Word 模板', '5 档面试难度', '证据化复盘', 'STAR 重写', '同题双答', '真实职位定向', '本地隐私优先']
 export function Marquee() {
   const row = [...KEYWORDS, ...KEYWORDS]
   return (
@@ -239,7 +233,7 @@ export function Features() {
         </Reveal>
         <Reveal className="bento-b" delay={0.08} y={30}>
           <SpotlightCard className="fill">
-            <FeatureBody icon={LayoutTemplate} index="F·02" title="简历 Agent" desc="润色、扩写、一键下载 Word，模板库随心切换。">
+            <FeatureBody icon={LayoutTemplate} index="F·02" title="简历 Agent" desc="核对经历与复盘原话，保存可编辑版本，再导出 Word。">
               <div className="template-feature">
                 <TemplateStack />
                 <div className="template-count">
@@ -252,28 +246,28 @@ export function Features() {
         </Reveal>
         <Reveal className="bento-c" delay={0.14} y={30}>
           <SpotlightCard className="fill" glow="rgba(40,122,91,0.12)">
-            <FeatureBody icon={Sparkles} index="F·03" title="教练复盘" desc="证据化评分，三维能力雷达，STAR 重写让回答更有力量。" tone="coach">
-              <RadarMini />
+            <FeatureBody icon={Sparkles} index="F·03" title="教练复盘" desc="按同一套标准对照两版答案，指出已经补上和还没说清的内容。" tone="coach">
+              <div className="report-mock"><span className="verdict-chip"><Check size={13} /> 核对前后答案</span></div>
             </FeatureBody>
           </SpotlightCard>
         </Reveal>
         <Reveal className="bento-d" delay={0.06} y={30}>
           <SpotlightCard className="fill">
-            <FeatureBody icon={FileText} index="F·04" title="简历本地解析" desc="PDF 本地解析，生成能力摘要与定向题库，隐私不出本机。">
+            <FeatureBody icon={FileText} index="F·04" title="简历本地解析" desc="上传 PDF、粘贴文字或使用历史简历。默认在设备上处理。">
               <ParseMock />
             </FeatureBody>
           </SpotlightCard>
         </Reveal>
         <Reveal className="bento-e" delay={0.12} y={30}>
           <SpotlightCard className="fill">
-            <FeatureBody icon={Cpu} index="F·05" title="证据融合引擎" desc="本地证据引擎 + 远程大模型，融合打分更可信。">
+            <FeatureBody icon={Cpu} index="F·05" title="本地优先" desc="本地完成主流程。仅在你明确开启后使用所选远程 AI。">
               <EngineFusion />
             </FeatureBody>
           </SpotlightCard>
         </Reveal>
         <Reveal className="bento-f" delay={0.18} y={30}>
           <SpotlightCard className="fill" glow="rgba(208,155,85,0.14)">
-            <FeatureBody icon={PartyPopper} index="F·06" title="录用庆祝彩蛋" desc="达到录取线，触发专属庆祝——把鼠标放上来试试。" tone="warm">
+            <FeatureBody icon={PartyPopper} index="F·06" title="练习完成彩蛋" desc="完成示例问答，解锁演示庆祝并进入复盘。" tone="warm">
               <ConfettiMini />
             </FeatureBody>
           </SpotlightCard>
@@ -322,9 +316,9 @@ function StackCard({ step, index }) {
 
 export function Workflow() {
   const steps = [
-    { n: '01', title: '上传简历', desc: 'PDF 本地解析，生成能力摘要与定向题库，隐私不出本机。', icon: FileText, visual: <ParseMock /> },
-    { n: '02', title: '模拟面试', desc: '选择难度，语音或文字作答，面试官agent连续追问、实时评估。', icon: Mic, visual: <ChatMock /> },
-    { n: '03', title: '教练复盘', desc: '切换复盘教练agent，证据化评分 + STAR 重写，给出明确录用建议。', icon: Sparkles, tone: 'coach', visual: <div className="report-mock"><RadarMini /><span className="verdict-chip"><Check size={13} /> 建议录用</span></div> },
+    { n: '01', title: '上传简历', desc: '上传 PDF、粘贴文字或使用历史简历。默认在设备上处理。', icon: FileText, visual: <ParseMock /> },
+    { n: '02', title: '模拟面试', desc: '按简历或已确认的职位要求提问。语音先转写成草稿，核对后再发送。', icon: Mic, visual: <ChatMock /> },
+    { n: '03', title: '教练复盘', desc: '按原话复盘并重练同一题。确认真实素材后，也能带回简历草稿。', icon: Sparkles, tone: 'coach', visual: <div className="report-mock"><span className="verdict-chip"><Check size={13} /> 本次练习完成</span></div> },
   ]
   return (
     <section className="section" id="workflow">
@@ -345,14 +339,14 @@ export function Proof() {
   const stats = [
     { to: 157, label: '款 Word 模板', desc: '简历 Agent 随心切换' },
     { to: 5, label: '档面试难度', desc: '自动 / 小白 / 中等 / 高端 / 地狱' },
-    { to: 3, label: '维能力评分', desc: '专业 · 表达 · 抗压' },
+    { to: 4, label: '类练习标准', desc: '项目 · 概念 · 情景 · 通用' },
   ]
   return (
     <section className="section" id="proof">
       <div className="section-head">
         <Reveal><span className="eyebrow">03 / EVIDENCE</span></Reveal>
-        <h2 className="section-title"><BlurText text="评分有证据，进步看得见。" /></h2>
-        <Reveal delay={0.1}><p className="section-sub">不靠感觉打分——每一分都对应回答里的具体证据。</p></Reveal>
+        <h2 className="section-title"><BlurText text="同一道题，看看哪里答得更清楚。" /></h2>
+        <Reveal delay={0.1}><p className="section-sub">保留原回答。新回答多说明了什么，还需要补什么，都回到原话里找。</p></Reveal>
       </div>
       <div className="proof-grid">
         <div className="proof-stats">
@@ -415,7 +409,7 @@ export function Footer() {
         <div className="footer-links">
           <a href="#features">功能</a>
           <a href="#workflow">流程</a>
-          <a href="#proof">评分</a>
+          <a href="#proof">复盘</a>
           <a href={PRODUCT_URL} target="_blank" rel="noreferrer">打开产品</a>
         </div>
       </div>

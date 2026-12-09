@@ -1,42 +1,81 @@
-// AI provider：远程模型为主路径，本地规则引擎兜底；含输出校验、会话级熔断、诊断注入与引文核验
-// 密钥仅存本机浏览器 localStorage，界面与日志不回显。
-import { DIFFICULTIES, HELL_PASS_LINE, tierLabel, answerQuality, resolveRole, isNonTechRole, isJuniorEducation, interviewPlanNote, rankSkillsForRole } from './engine.js'
+// 默认本地；远程调用须由用户选用共享或自定义模型。
+import { DIFFICULTIES, GENERAL_QUESTIONS, HELL_PASS_LINE, tierLabel, answerQuality, resolveRole, roleKind, isGeneralQuestion, isJuniorEducation, interviewPlanNote, rankSkillsForRole } from './engine.js'
 import { formatRoleBrief, normalizeRoleBrief } from './roleKnowledge.js'
 import { PLAYBOOK_PROMPT } from './interviewerPlaybook.js'
+import { clearLegacyCloudConfig, sharedApiAvailable, sharedApiUrl } from './cloudConfig.js'
 
-const STORAGE_KEY = 'offer-catcher-ai-settings'
+// 旧版本启动时会自动选用共享模型，不能从旧设置推断用户的远程同意。
+const LEGACY_STORAGE_KEY = 'offer-catcher-ai-settings'
+const STORAGE_KEY = 'offer-catcher-ai-settings-v2'
 
-export const DEFAULT_AI_SETTINGS = {
-  provider: 'remote',
-  baseURL: 'https://api.openai.com/v1',
+export const DEFAULT_AI_SETTINGS = Object.freeze({
+  provider: 'local',
+  baseURL: '',
   apiKey: '',
-  model: 'gpt-4o-mini',
-  enableSearch: true,
+  model: '',
+  enableSearch: false,
+})
+
+const clean = (value) => typeof value === 'string' ? value.trim() : ''
+
+export function normalizeAISettings(value) {
+  if (value?.provider === 'shared') return { ...DEFAULT_AI_SETTINGS, provider: 'shared' }
+  if (value?.provider !== 'custom') return { ...DEFAULT_AI_SETTINGS }
+  return {
+    provider: 'custom',
+    baseURL: clean(value.baseURL),
+    apiKey: clean(value.apiKey),
+    model: clean(value.model),
+    enableSearch: value.enableSearch === true,
+  }
 }
 
 export function loadAISettings() {
+  clearLegacyCloudConfig()
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { ...DEFAULT_AI_SETTINGS }
-    return { ...DEFAULT_AI_SETTINGS, ...JSON.parse(raw) }
+    localStorage.removeItem(LEGACY_STORAGE_KEY)
+    return normalizeAISettings(JSON.parse(localStorage.getItem(STORAGE_KEY)))
   } catch {
     return { ...DEFAULT_AI_SETTINGS }
   }
 }
 
 export function saveAISettings(settings) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
+  clearLegacyCloudConfig()
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeAISettings(settings))) } catch { /* 当前会话仍可使用设置 */ }
 }
 
-export const isRemoteReady = (settings) =>
-  settings.provider === 'remote' && settings.baseURL.trim() && settings.apiKey.trim() && settings.model.trim()
+function customEndpoint(value) {
+  try {
+    const url = new URL(clean(value))
+    if (url.username || url.password || url.search || url.hash) return null
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    if (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:')) return null
+    return `${url.origin}${url.pathname.replace(/\/+$/, '')}/chat/completions`
+  } catch {
+    return null
+  }
+}
 
-// 会话级熔断：连续 2 次失败后本场直接切本地，不再逐轮等待超时；开始新面试/新会话时重置
-const breaker = { failures: 0, blocked: false }
-export function resetRemoteBreaker() { breaker.failures = 0; breaker.blocked = false }
-export const isRemoteBlocked = () => breaker.blocked
-function noteFailure() { breaker.failures += 1; if (breaker.failures >= 2) breaker.blocked = true }
-function noteSuccess() { breaker.failures = 0 }
+export function isRemoteReady(value) {
+  const settings = normalizeAISettings(value)
+  if (settings.provider === 'shared') return sharedApiAvailable()
+  return settings.provider === 'custom' && !!customEndpoint(settings.baseURL)
+    && !!settings.apiKey && !/\s/.test(settings.apiKey) && !!settings.model
+}
+
+// 会话级熔断：连续 2 次网络失败后本场切本地，不再逐轮等待超时；开始新面试/新会话时重置。
+// 429 限流不算网络故障（服务可达，稍后即恢复）；熔断 60s 后半开试探一次，成功即恢复远程，
+// 避免一次抖动后整场剩余轮次全部落回本地模板问。
+const breaker = { failures: 0, blocked: false, blockedAt: 0 }
+export function resetRemoteBreaker() { breaker.failures = 0; breaker.blocked = false; breaker.blockedAt = 0 }
+export const isRemoteBlocked = () => breaker.blocked && Date.now() - breaker.blockedAt < 60000
+function noteFailure() {
+  breaker.failures += 1
+  if (breaker.failures >= 2) { breaker.blocked = true; breaker.blockedAt = Date.now() }
+}
+function noteSuccess() { breaker.failures = 0; breaker.blocked = false; breaker.blockedAt = 0 }
+const isRateLimited = (error) => error?.status === 429
 
 function summarizeResume(summary) {
   return {
@@ -59,9 +98,13 @@ export function interviewerSystemPrompt(summary, settings, tier, roleBrief = nul
     4: '当前为地狱模式：你毒舌刻薄、极限施压，追问密集尖锐，要求量化证据与完整推演，对敷衍或空泛的回答毫不留情地讽刺施压（对事不对人，不得粗俗辱骂或人身攻击）。回答不满意时你会说「对不起，下一位」再给一次机会——这部分点评由系统统一添加，你只需输出更具体、更基础的追问问题本身。',
   }[tier]
   const role = resolveRole(summary, settings)
-  const roleNote = isNonTechRole(role)
-    ? '候选人为非技术岗位，请围绕该岗位实际所需的专业能力（如办公事务、文档处理、数据整理、沟通协调等）提问，不要追问工程实现细节。'
-    : ''
+  const kind = roleKind(role)
+  const roleNote = kind === 'nontech'
+    ? '候选人为非技术岗位：禁止追问编程、算法、工程实现、技术原理类问题；专业问题围绕该岗位实际所需的能力（办公事务、文档处理、数据整理、沟通协调、业务执行等），并以通用高频问题与行为面试为主。'
+    : kind === 'general'
+      ? '岗位类型不明确：以通用素质与行为面试为主，专业问题只围绕简历与岗位职责参考中真实出现的内容，不要主动深挖工程技术原理。'
+      : '技术深挖类问题不超过总问题数的一半，其余穿插通用高频问题与行为面试，考察协作、执行、学习与解决问题能力。'
+  const generalBank = `\n通用高频问题参考（真实面试官必问库，按面试计划穿插选用，不要连续问、可改写措辞）：${GENERAL_QUESTIONS.map((g) => g.text).join('；')}`
   const eduNote = isJuniorEducation(summary)
     ? '候选人为技校/专科等职业教育背景（多为在校生或应届生），提问须从其真实经历与基础能力入手，由浅入深、循序渐进，不要追问超出其层次的深层原理，也不要极限施压。'
     : ''
@@ -73,58 +116,64 @@ export function interviewerSystemPrompt(summary, settings, tier, roleBrief = nul
   const briefBlock = roleBrief ? `\n岗位职责参考（出题前已研究该岗位真实职责，提问必须围绕这些职责与考察点展开，不得脱离岗位凭空提问）：\n${formatRoleBrief(roleBrief)}` : ''
   return `你是资深面试官。${context}${style}${roleNote}${eduNote}${skillPrinciple}
 你已阅读候选人简历摘要：${JSON.stringify(summarizeResume(summary))}${rawBlock}${skillFocus}${briefBlock}
-规则：只能围绕面试设置、简历信息和候选人本轮回答提问；每次只问一个问题；根据刚才的回答追问，不重复已问过的问题；不提示答案、不公布分数、不复盘；不得编造候选人的经历、数据，也不得编造公司的真实题库或内部标准。语气像真实聊天一样自然口语化，避免书面腔和模板腔；开场先自然问候（如「你好，我是今天的面试官」）再提问；追问时先承接候选人刚才说的原话（如「你刚才提到…」），再自然引出问题，不要生硬转折。问题要简短、口语化，通常一两句话；候选人回答简短或基础时，先肯定（如「不错」「对的」），再给更简单具体的引导式追问（如「能举个小例子吗」），不要堆砌术语、不要连续施压；只有高端/地狱档才逐步加深。输出纯中文问题文本，不要任何前缀、解释或 markdown。${PLAYBOOK_PROMPT}`
+规则：只能围绕面试设置、简历信息和候选人本轮回答提问；每次只问一个问题；根据刚才的回答追问，不重复已问过的问题；不提示答案、不公布分数、不复盘；不得编造候选人的经历、数据，也不得编造公司的真实题库或内部标准。语气像真实聊天一样自然口语化，避免书面腔和模板腔；第一个问题固定为开场问候（如「你好，我是今天的面试官」）+ 请候选人做自我介绍（聚焦与岗位相关的背景与经历，一两分钟），不得一上来就直接追问项目或技术细节；第 2 问起结合自我介绍内容与简历进入经历深挖与通用问题；追问时先承接候选人刚才说的原话（如「你刚才提到…」），再自然引出问题，不要生硬转折。问题要简短、口语化，通常一两句话；候选人回答简短或基础时，先肯定（如「不错」「对的」），再给更简单具体的引导式追问（如「能举个小例子吗」），不要堆砌术语、不要连续施压；只有高端/地狱档才逐步加深。输出纯中文问题文本，不要任何前缀、解释或 markdown。${generalBank}${PLAYBOOK_PROMPT}`
 }
 
 export function coachSystemPrompt() {
   return `你是耐心的面试教练。面试已经结束，只能依据面试设置、简历摘要与问答记录复盘。语气温和、具体、尊重候选人；指出回答中的证据、优势与不足，并给出可执行的练习建议。不得补造候选人未提供的经历或数据，不再进行压力追问。输出严格 JSON，不要 markdown 代码块。`
 }
 
-export async function chatRemote(settings, messages, { temperature = 0.7, timeout = 10000, extraBody = null } = {}) {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeout)
-  try {
-    const response = await fetch(`${settings.baseURL.replace(/\/+$/, '')}/chat/completions`, {
+function remoteRequest(value, messages, temperature, extraBody, stream = false) {
+  const settings = normalizeAISettings(value)
+  if (!isRemoteReady(settings)) throw new Error('远程模型未启用或未配置')
+  const shared = settings.provider === 'shared'
+  const url = shared ? sharedApiUrl('/api/ai/chat') : customEndpoint(settings.baseURL)
+  const body = { messages, temperature }
+  if (!shared) {
+    body.model = settings.model
+    if (stream) body.stream = true
+    if (settings.enableSearch && extraBody?.enable_search === true) body.enable_search = true
+  }
+  return {
+    url,
+    init: {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${settings.apiKey}`,
+        ...(!shared ? { Authorization: `Bearer ${settings.apiKey}` } : {}),
       },
-      body: JSON.stringify({ model: settings.model, messages, temperature, ...(extraBody || {}) }),
-      signal: controller.signal,
-    })
-    if (!response.ok) {
-      const body = await response.text().catch(() => '')
-      throw new Error(`接口返回 ${response.status}${body ? `：${body.slice(0, 120)}` : ''}`)
-    }
-    const data = await response.json()
-    const text = data?.choices?.[0]?.message?.content?.trim()
-    if (!text) throw new Error('接口未返回有效内容')
-    return text
-  } finally {
-    clearTimeout(timer)
+      body: JSON.stringify(body),
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+    },
   }
 }
 
-// 流式出题：stream:true 逐块读取 SSE，onDelta 回调累计文本，用于面试界面逐字显示。
-// 网络/接口错误抛出由调用方处理；不支持流式的接口可在调用方回退非流式。
+export async function chatRemote(settings, messages, { temperature = 0.7, timeout = 10000, extraBody = null } = {}) {
+  const { url, init } = remoteRequest(settings, messages, temperature, extraBody)
+  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) })
+  if (!response.ok) { const err = new Error(`接口返回 ${response.status}`); err.status = response.status; throw err }
+  const data = await response.json()
+  const content = settings?.provider === 'shared' ? data?.text : data?.choices?.[0]?.message?.content
+  const text = typeof content === 'string' ? content.trim() : ''
+  if (!text) throw new Error('接口未返回有效内容')
+  return text
+}
+
+// 自定义接口支持流式出题；共享代理返回经验证的完整响应。
 export async function chatRemoteStream(settings, messages, { temperature = 0.7, timeout = 10000, extraBody = null, onDelta = null } = {}) {
+  if (settings?.provider === 'shared') {
+    const text = await chatRemote(settings, messages, { temperature, timeout })
+    onDelta?.(text)
+    return text
+  }
+  const { url, init } = remoteRequest(settings, messages, temperature, extraBody, true)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeout)
   try {
-    const response = await fetch(`${settings.baseURL.replace(/\/+$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${settings.apiKey}`,
-      },
-      body: JSON.stringify({ model: settings.model, messages, temperature, stream: true, ...(extraBody || {}) }),
-      signal: controller.signal,
-    })
-    if (!response.ok) {
-      const body = await response.text().catch(() => '')
-      throw new Error(`接口返回 ${response.status}${body ? `：${body.slice(0, 120)}` : ''}`)
-    }
+    const response = await fetch(url, { ...init, signal: controller.signal })
+    if (!response.ok) { const err = new Error(`接口返回 ${response.status}`); err.status = response.status; throw err }
     if (!response.body) throw new Error('接口未返回流式内容')
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
@@ -163,10 +212,10 @@ export function partialQuestion(text) {
 
 export async function testConnection(settings) {
   try {
-    const text = await chatRemote(settings, [{ role: 'user', content: '请只回复两个字：正常' }], { temperature: 0, timeout: 15000 })
-    return { ok: true, message: `连接成功，模型响应：${text.slice(0, 40)}` }
+    await chatRemote(settings, [{ role: 'user', content: '请只回复两个字：正常' }], { temperature: 0, timeout: 15000 })
+    return { ok: true, message: '连接成功' }
   } catch (error) {
-    return { ok: false, message: error.name === 'AbortError' ? '连接超时，请检查接口地址' : `连接失败：${error.message}` }
+    return { ok: false, message: ['AbortError', 'TimeoutError'].includes(error.name) ? '连接超时' : '连接失败，请检查服务状态与设置' }
   }
 }
 
@@ -175,7 +224,7 @@ export async function testConnection(settings) {
 // 由调用方回退本地岗位知识库。未开启联网/远程未就绪/熔断时直接返回 null。
 export async function researchRole(role, aiSettings) {
   const value = String(role || '').trim()
-  if (!value || aiSettings.enableSearch === false || !isRemoteReady(aiSettings) || breaker.blocked) return null
+  if (!value || aiSettings?.provider !== 'custom' || aiSettings.enableSearch !== true || !isRemoteReady(aiSettings) || breaker.blocked) return null
   const messages = [
     { role: 'system', content: '你是岗位研究助手。请联网检索目标岗位在真实招聘市场中的职责与要求，基于检索结果总结，只输出严格 JSON，不要 markdown 代码块。' },
     {
@@ -186,8 +235,8 @@ export async function researchRole(role, aiSettings) {
   let text
   try {
     text = await chatRemote(aiSettings, messages, { temperature: 0.2, timeout: 20000, extraBody: { enable_search: true } })
-  } catch {
-    noteFailure()
+  } catch (error) {
+    if (!isRateLimited(error)) noteFailure()
     return null
   }
   noteSuccess()
@@ -223,18 +272,21 @@ export function verifyQuote(quote, answer) {
   return q.length > 0 && q.length <= 40 && normalizeQuote(answer).includes(q)
 }
 
-// 本地诊断注入：把已算出的质量信号交给远程模型，让追问更有针对性
-function localDiagnostics(answer, role) {
-  const q = answerQuality(answer, role)
+// 本地诊断注入：把已算出的质量信号交给远程模型，让追问更有针对性。
+// 通用/行为类问题不再用技术主题/量化/原理信号施压，避免把非技术回答引向工程追问。
+function localDiagnostics(answer, role, question = '') {
+  const general = isGeneralQuestion(question)
+  const q = answerQuality(answer, role, question)
   const signals = []
   if (q.evasive) signals.push('回答敷衍/回避，请引导其给出相邻经验或思考路径，不要重复施压同一问题')
   if (q.stuffing) signals.push('回答疑似关键词堆砌，请要求其用完整句子把关键词串成真实经历')
   if (q.length < 50 && q.score < 55) signals.push('回答偏短且未切题，需要具体化')
   if (q.length < 120 && q.topics.length && q.score >= 55) signals.push('回答简洁但切题，请先肯定再引导其举一个具体例子，不要施压')
-  if (q.metrics === 0) signals.push('缺少量化结果')
+  if (q.metrics === 0 && !general) signals.push('缺少量化结果')
   if (q.structure === 0) signals.push('缺少结构连接词，叙述松散')
-  if (q.topics.length === 0) signals.push('未命中岗位专业主题')
-  if (q.depth === 0) signals.push('缺少原理/取舍/验证等深度信号')
+  if (q.topics.length === 0 && !general) signals.push('未命中岗位专业主题')
+  if (q.depth === 0 && !general) signals.push('缺少原理/取舍/验证等深度信号')
+  if (general && q.topics.length === 0) signals.push('通用问题回答缺少具体事例，可引导其举一个真实例子')
   if (q.topics.length) signals.push(`命中主题：${q.topics.join('、')}`)
   return signals.join('；') || '回答质量较好，可继续深挖'
 }
@@ -261,20 +313,20 @@ function firstQuestionSegment(text) {
 
 // 远程生成问题，同时返回对上一轮回答的评分（用于驱动自动调档）。
 // 仅网络错误计入熔断；内容不合格先重试一次、再截取第一问，均不计熔断。失败/熔断返回 null 回退本地。
-export async function remoteQuestion({ aiSettings, summary, settings, tier, history, asked, roleBrief = null, onStream = null }) {
-  if (!isRemoteReady(aiSettings) || breaker.blocked) return null
+export async function remoteQuestion({ aiSettings, summary, settings, tier, history, asked, roleBrief = null, onStream = null, allowed = () => true }) {
+  if (!allowed() || !isRemoteReady(aiSettings) || breaker.blocked) return null
   const role = resolveRole(summary, settings)
   const last = history[history.length - 1]
   const diagnostics = last?.a
-    ? `\n本地引擎对刚才回答的诊断（仅供追问参考，不要向候选人宣读）：${localDiagnostics(last.a, role)}`
+    ? `\n本地引擎对刚才回答的诊断（仅供追问参考，不要向候选人宣读）：${localDiagnostics(last.a, role, last.q)}`
     : ''
-  const lastQuality = last?.a ? answerQuality(last.a, role) : null
+  const lastQuality = last?.a ? answerQuality(last.a, role, last.q) : null
   const hellRetry = tier === 4 && lastQuality && (lastQuality.evasive || lastQuality.stuffing || lastQuality.score < HELL_PASS_LINE)
     ? '\n刚才回答不满意：再给一次机会，追问更具体、更基础一点。'
     : ''
   const planNote = `\n面试计划（请严格遵循阶段与轮次）：${interviewPlanNote(history.length, summary, settings)}`
   const scoreSpec = last?.a
-    ? '同时请对候选人刚才的回答打 0–100 质量分 score，用于动态调整追问强度。评分以相关性与正确性为主：简短但切题、正确的回答应给 60–80；展开充分、有量化与取舍的给 80 以上；只有思路、承认没有实际落地或量化证据的回答给 45–60；只有答非所问、事实错误、敷衍回避才给 40 以下；不要因回答短、缺少数字或结构词而大幅扣分。评分要有区分度，不要每轮都给相近的高分。输出严格 JSON：{"question":"下一个追问文本","score":0-100}，不要 markdown。'
+    ? '同时请对候选人刚才的回答打 0–100 质量分 score，用于动态调整追问强度。评分以相关性与正确性为主：简短但切题、正确的回答应给 60–80；展开充分、有量化与取舍的给 80 以上；只有思路、承认没有实际落地或量化证据的回答给 45–60；只有答非所问、事实错误、敷衍回避才给 40 以下；不要因回答短、缺少数字或结构词而大幅扣分。通用/行为类问题（自我介绍、优缺点、职业规划、冲突处理、求职动机等）按真实性、具体性与岗位相关性评分：真诚具体、有事例支撑即可给 65–85，不要求技术关键词、量化数据或工程原理。评分要有区分度，不要每轮都给相近的高分。输出严格 JSON：{"question":"下一个追问文本","score":0-100}，不要 markdown。'
     : '输出严格 JSON：{"question":"第一个面试问题文本"}，不要 markdown。'
   const messages = [
     { role: 'system', content: interviewerSystemPrompt(summary, settings, tier, roleBrief) },
@@ -282,24 +334,27 @@ export async function remoteQuestion({ aiSettings, summary, settings, tier, hist
       { role: 'assistant', content: round.q },
       { role: 'user', content: round.a },
     ]),
-    { role: 'user', content: (history.length ? '请基于我刚才的回答，生成下一个追问。' : '请生成第一个面试问题。') + diagnostics + hellRetry + planNote + scoreSpec },
+    { role: 'user', content: (history.length ? '请基于我刚才的回答，生成下一个追问。' : '请生成第一个面试问题。') + (history.length ? '\n追问必须紧扣候选人最近一次回答的实际内容；禁止虚构候选人没说过的话、没用过的技术或简历与回答的矛盾；只就回答中真实提到的点深入。' : '') + diagnostics + hellRetry + planNote + scoreSpec },
   ]
   let text
   const temperature = 0.6 + tier * 0.08
+  const stream = onStream && aiSettings.provider === 'custom'
   try {
-    text = onStream
-      ? await chatRemoteStream(aiSettings, messages, { temperature, timeout: 10000, onDelta: (full) => { const partial = partialQuestion(full); if (partial) onStream(partial) } })
+    text = stream
+      ? await chatRemoteStream(aiSettings, messages, { temperature, timeout: 10000, onDelta: (full) => { const partial = partialQuestion(full); if (partial && allowed()) onStream(partial) } })
       : await chatRemote(aiSettings, messages, { temperature, timeout: 10000 })
-  } catch {
+  } catch (error) {
+    if (!allowed()) return null
     // 流式失败（如接口不支持 stream）回退非流式一次，避免误触熔断
-    if (!onStream) { noteFailure(); return null }
+    if (!stream) { if (!isRateLimited(error)) noteFailure(); return null }
     try {
       text = await chatRemote(aiSettings, messages, { temperature, timeout: 10000 })
-    } catch {
-      noteFailure()
+    } catch (retryError) {
+      if (allowed() && !isRateLimited(retryError)) noteFailure()
       return null
     }
   }
+  if (!allowed()) return null
   noteSuccess() // 网络成功即重置熔断计数；内容问题不影响熔断
   const payload = parseQuestionPayload(text)
   let valid = validateRemoteQuestion(payload.question, asked)
@@ -313,10 +368,11 @@ export async function remoteQuestion({ aiSettings, summary, settings, tier, hist
         { role: 'assistant', content: text },
         { role: 'user', content: '输出不合格。请只输出一个简洁中文追问（最多两个问号），严格 JSON：{"question":"...","score":0-100}。' },
       ], { temperature: 0.3, timeout: 10000 })
-    } catch {
-      noteFailure()
+    } catch (retryError) {
+      if (allowed() && !isRateLimited(retryError)) noteFailure()
       return null
     }
+    if (!allowed()) return null
     noteSuccess()
     const retry = parseQuestionPayload(retryText)
     valid = validateRemoteQuestion(retry.question, asked)
@@ -329,6 +385,58 @@ export async function remoteQuestion({ aiSettings, summary, settings, tier, hist
 }
 
 // 远程逐轮语义评估：按评分标准判断相关性与正确性，quote 本地核验；失败返回 null 回退纯规则评分
+// 自动演示：候选人侧自动回答走已配置大模型（共享/自定义），失败时调用方回退演示脚本。
+// 代答字数硬约束：模型常超写到三四百字，代码侧在句号边界截到 ≤160 字兜底
+const clampCandidateAnswer = (text) => {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (clean.length <= 160) return clean
+  const cut = clean.slice(0, 160)
+  const idx = Math.max(cut.lastIndexOf('。'), cut.lastIndexOf('！'), cut.lastIndexOf('？'), cut.lastIndexOf('；'))
+  return idx >= 60 ? cut.slice(0, idx + 1) : cut
+}
+
+export async function remoteCandidateAnswer({ aiSettings, summary, question, history = [], allowed = () => true }) {
+  if (!allowed() || !isRemoteReady(aiSettings) || breaker.blocked) return null
+  const system = '你正在参加模拟面试，扮演候选人本人。必须紧扣面试官当前问题作答（答非所问视为失败）：自我介绍题就给自我介绍，项目题才讲项目。基于简历概要用第一人称、口语化回答：按「背景→做法→结果」展开，必须引用简历中的具体项目名、技术或数字（如 QPS、耗时、覆盖率），禁止堆砌空泛形容词（高可用、可扩展、赋能、闭环等）。严格 60-120 字、最多 160 字；不要反问、不要出戏、不要自称 AI。'
+  const messages = [
+    { role: 'system', content: system + (summary ? `\n简历概要：${JSON.stringify(summary).slice(0, 1500)}` : '') },
+    ...history.slice(-3).flatMap((r) => [{ role: 'assistant', content: r.q }, { role: 'user', content: r.a }]),
+    { role: 'user', content: `面试官当前问题：${question}\n请直接回答这个问题本身，不要答成其它问题。` },
+  ]
+  // 质量闭环：本地质量分不达标（空泛/堆砌/超长）就带纠正指令重写一次，取两版中质量更高者
+  let best = null
+  for (const temperature of [0.7, 0.4]) {
+    try {
+      const text = clampCandidateAnswer(await chatRemote(aiSettings, messages, { temperature, timeout: 15000 }))
+      if (text.length < 20) continue
+      const q = answerQuality(text)
+      if (!best || q.score > best.q.score) best = { text, q }
+      if (q.score >= 70 && !q.evasive && !q.stuffing) break
+      messages.push({ role: 'assistant', content: text })
+      messages.push({ role: 'user', content: '上一版空泛或超长。重写：60-120字；必须带简历里的具体项目/技术/数字；按背景→做法→结果；禁止空泛形容词堆砌。' })
+    } catch { /* 网络/格式失败重试一次，避免回退脚本造成答非所问 */ }
+  }
+  return best ? best.text : null
+}
+
+// 小机器人提示：针对面试官当前问题给作答思路（结构+可结合简历的点），不代写完整回答、不自动发送。
+// 提示失败只返回 null 由调用方提示，不计熔断（非主面试链路）。
+export async function remoteHint({ aiSettings, summary, question, history = [], allowed = () => true }) {
+  if (!allowed() || !isRemoteReady(aiSettings) || breaker.blocked) return null
+  const system = '你是候选人身边的面试教练小机器人。根据面试官当前问题与简历概要给出作答思路提示：点明回答结构（背景→做法→结果）与1-2个可结合简历经历的要点；不要代写完整回答，不得编造经历；口语化、不超过80字；只输出提示文本，不要前缀或markdown。'
+  const messages = [
+    { role: 'system', content: system + (summary ? `\n简历概要：${JSON.stringify(summary).slice(0, 1200)}` : '') },
+    ...history.slice(-2).flatMap((r) => [{ role: 'assistant', content: r.q }, { role: 'user', content: r.a }]),
+    { role: 'user', content: `面试官当前问题：${question}\n请给提示。` },
+  ]
+  try {
+    const text = await chatRemote(aiSettings, messages, { temperature: 0.5, timeout: 12000 })
+    return text.length >= 8 ? text.slice(0, 120) : null
+  } catch {
+    return null
+  }
+}
+
 export async function remoteAssessment({ aiSettings, summary, settings, rounds }) {
   if (!isRemoteReady(aiSettings) || breaker.blocked) return null
   const role = resolveRole(summary, settings)
@@ -337,7 +445,7 @@ export async function remoteAssessment({ aiSettings, summary, settings, rounds }
     { role: 'system', content: '你是公正、注重鼓励的面试评分员。只依据问答记录逐轮评估候选人回答，不补造信息。输出严格 JSON，不要 markdown 代码块。' },
     {
       role: 'user',
-      content: `目标岗位：${role || '未指定'}。评分标准：score 以相关性（是否回应了面试官的问题）与正确性（内容是否专业上成立、有无事实错误）为主；correctness 单独评估正确性（0–100）。简短但切题、正确的回答应给 60–80，不要因为回答短、缺少数字或结构词而大幅扣分；展开充分、有量化结果、有原理与取舍的回答应给 80 以上；只有思路、承认没有实际落地或量化证据的回答给 45–60；只有关键词堆砌、答非所问、敷衍回避才给 40 以下。评分要有区分度，不要每轮都给相近的高分。每轮 quote 必须从候选人该轮回答中逐字摘录不超过40字的原文，不得改写。
+      content: `目标岗位：${role || '未指定'}。评分标准：score 以相关性（是否回应了面试官的问题）与正确性（内容是否专业上成立、有无事实错误）为主；correctness 单独评估正确性（0–100）。简短但切题、正确的回答应给 60–80，不要因为回答短、缺少数字或结构词而大幅扣分；展开充分、有量化结果、有原理与取舍的回答应给 80 以上；只有思路、承认没有实际落地或量化证据的回答给 45–60；只有关键词堆砌、答非所问、敷衍回避才给 40 以下。通用/行为类问题（自我介绍、优缺点、职业规划、冲突处理、求职动机等）按真实性、具体性与岗位相关性评分：真诚具体、有事例支撑即可给 65–85，不要求技术关键词、量化数据或工程原理。评分要有区分度，不要每轮都给相近的高分。每轮 quote 必须从候选人该轮回答中逐字摘录不超过40字的原文，不得改写。
 问答记录：
 ${transcript}
 请输出 JSON：{"rounds":[{"round":轮次,"score":0-100,"correctness":0-100,"quote":"回答原文摘录","reason":"一句话依据"}]}`,
@@ -346,8 +454,8 @@ ${transcript}
   let text
   try {
     text = await chatRemote(aiSettings, messages, { temperature: 0.2, timeout: 15000 })
-  } catch {
-    noteFailure()
+  } catch (error) {
+    if (!isRateLimited(error)) noteFailure()
     return null
   }
   noteSuccess() // 仅网络错误计熔断；内容/引文不合格只回退本地，不影响熔断
@@ -399,8 +507,8 @@ ${transcript}
   let text
   try {
     text = await chatRemote(aiSettings, messages, { temperature: 0.4, timeout: 15000 })
-  } catch {
-    noteFailure()
+  } catch (error) {
+    if (!isRateLimited(error)) noteFailure()
     return null
   }
   noteSuccess() // 仅网络错误计熔断；引文核验失败只丢弃条目/回退本地
@@ -429,5 +537,8 @@ ${transcript}
   }
 }
 
-export const engineLabel = (settings) => (isRemoteReady(settings) ? `远程模型 · ${settings.model}` : '本地规则引擎')
+export function engineLabel(settings) {
+  if (!isRemoteReady(settings)) return '本地规则引擎'
+  return settings.provider === 'shared' ? '共享远程模型' : `自定义远程模型 · ${settings.model}`
+}
 export { DIFFICULTIES }

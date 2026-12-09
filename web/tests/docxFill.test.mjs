@@ -24,6 +24,26 @@ const INFO = {
   selfEval: '关注工程效率与用户体验。',
 }
 
+test('157 款 Word 模板均保留用户填写的求职意向', async () => {
+  const info = { ...INFO, intent: '后端开发工程师', sourceFaithful: true }
+  assert.equal(templates.length, 157)
+  const oldRoles = new Map([
+    ['单页172', '市场推广专员相关实习岗位'], ['单页190', '产品经理、运营专员岗位'], ['单页70', 'UI设计师'],
+  ])
+  for (const template of templates) {
+    const zip = await readZip(await fillDocx(template, info))
+    const root = parseXml(new TextDecoder().decode(await zip.get('word/document.xml')))
+    const text = deepEls(root, 'w:t').map(textOf).join('')
+    assert.ok(text.includes(info.intent), `${template.id} 未保留求职意向`)
+    const oldRole = oldRoles.get(template.id)
+    if (oldRole) assert.ok(!text.includes(oldRole), `${template.id} 仍保留样张岗位`)
+    if (template.id === '单页44') {
+      assert.ok(text.includes(`求职意向：${info.intent}`))
+      assert.ok(text.includes(info.education.split(' · ')[0]))
+    }
+  }
+})
+
 // 代表性版式：VML 组文本框 / 表格单元格 / SNOOPY 提升 / 艺术字姓名 / 纯图片姓名兜底
 const IDS = ['单页44', '单页174', '单页228', '单页277', '单页197']
 
@@ -39,6 +59,14 @@ test('单页44：无实习经历时借用空槽，教育、技能与两个项目
   assert.ok(text.includes('高并发订单系统'), '第一项目落位')
   assert.ok(text.includes('活动报名平台'), '第二项目落位')
   assert.ok(!/王冰冰|四川成都温江区/.test(text), '样张零残留')
+})
+
+test('不上传头像时，Word 清空样张头像且保留其定位', async () => {
+  const t = templates.find(({ id }) => id === '单页44')
+  const rendered = await readZip(await fillDocx(t, INFO))
+  const image = await rendered.get('word/media/image1.png')
+  assert.equal(new DataView(image.buffer, image.byteOffset).getUint32(16), 1)
+  assert.equal(new DataView(image.buffer, image.byteOffset).getUint32(20), 1)
 })
 
 test('单页02：识别真实头像而非麦田背景，PNG 写入 image1 并保留背景', async () => {

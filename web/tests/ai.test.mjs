@@ -4,6 +4,8 @@ import {
   interviewerSystemPrompt,
   isRemoteBlocked,
   partialQuestion,
+  remoteCandidateAnswer,
+  remoteHint,
   remoteQuestion,
   researchRole,
   resetRemoteBreaker,
@@ -38,7 +40,7 @@ test('引文核验：逐字出现、去空白比对、长度上限', () => {
 
 test('熔断：连续 2 次失败后本场不再发起请求，重置后恢复', async () => {
   resetRemoteBreaker()
-  const aiSettings = { provider: 'remote', baseURL: 'http://localhost:9/v1', apiKey: 'k', model: 'm' }
+  const aiSettings = { provider: 'custom', baseURL: 'http://localhost:9/v1', apiKey: 'k', model: 'm', enableSearch: true }
   const summary = { education: '', skills: [], projects: [], work: [], targetRole: '' }
   const settings = { companyMode: 'general', company: '', role: '', difficulty: 'medium' }
   let calls = 0
@@ -60,9 +62,76 @@ test('熔断：连续 2 次失败后本场不再发起请求，重置后恢复',
   assert.equal(isRemoteBlocked(), false)
 })
 
+test('remoteCandidateAnswer：空泛超长代答被截断并触发重写，取质量更高版', async () => {
+  resetRemoteBreaker()
+  const aiSettings = { provider: 'custom', baseURL: 'http://localhost:9/v1', apiKey: 'k', model: 'm' }
+  const vague = '面对这个问题，我会从整体架构出发，综合考虑高可用、可扩展、可观测与可回滚，结合团队实际情况制定方案，确保系统稳定运行，持续优化迭代，最终达成业务目标。'.repeat(6)
+  const good = '我负责订单接口限流。首先用 Redis 加 Lua 做分布式限流，然后压测验证，峰值 QPS 从 800 提升到 5000，延迟从 200ms 降到 80ms。'
+  const originalFetch = globalThis.fetch
+  let calls = 0
+  try {
+    globalThis.fetch = async () => {
+      calls += 1
+      return { ok: true, json: async () => ({ choices: [{ message: { content: calls === 1 ? vague : good } }] }) }
+    }
+    const answer = await remoteCandidateAnswer({ aiSettings, summary: null, question: '说说你做的限流？' })
+    assert.equal(answer, good, '应取重写后的高质量版')
+    assert.equal(calls, 2, '质量不达标应触发一次重写')
+    calls = 0
+    globalThis.fetch = async () => {
+      calls += 1
+      return { ok: true, json: async () => ({ choices: [{ message: { content: vague } }] }) }
+    }
+    const clamped = await remoteCandidateAnswer({ aiSettings, summary: null, question: 'q' })
+    assert.ok(clamped && clamped.length <= 160, `截断后长度 ${clamped && clamped.length}`)
+  } finally {
+    globalThis.fetch = originalFetch
+    resetRemoteBreaker()
+  }
+})
+
+test('remoteHint：返回思路提示、超长截断、失败返回 null 且不计熔断', async () => {
+  resetRemoteBreaker()
+  const aiSettings = { provider: 'custom', baseURL: 'http://localhost:9/v1', apiKey: 'k', model: 'm' }
+  const originalFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: '可以按背景、做法、结果三步展开，结合简历里的限流项目说说阈值怎么定的。' } }] }) })
+    const hint = await remoteHint({ aiSettings, summary: null, question: '你的限流阈值怎么定的？' })
+    assert.ok(hint && hint.includes('背景'), `提示内容：${hint}`)
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: 'x'.repeat(200) } }] }) })
+    assert.equal((await remoteHint({ aiSettings, summary: null, question: 'q' })).length, 120, '超长提示应截断')
+    globalThis.fetch = async () => { throw new Error('down') }
+    assert.equal(await remoteHint({ aiSettings, summary: null, question: 'q' }), null)
+    assert.equal(isRemoteBlocked(), false, '提示失败不应计熔断')
+  } finally {
+    globalThis.fetch = originalFetch
+    resetRemoteBreaker()
+  }
+})
+
+test('429 限流不计熔断：连续两次限流后仍允许远程请求', async () => {
+  resetRemoteBreaker()
+  const aiSettings = { provider: 'custom', baseURL: 'http://localhost:9/v1', apiKey: 'k', model: 'm' }
+  const summary = { education: '', skills: [], projects: [], work: [], targetRole: '' }
+  const settings = { companyMode: 'general', company: '', role: '', difficulty: 'medium' }
+  const originalFetch = globalThis.fetch
+  let calls = 0
+  globalThis.fetch = async () => { calls += 1; return { ok: false, status: 429 } }
+  try {
+    const args = { aiSettings, summary, settings, tier: 2, history: [], asked: new Set() }
+    assert.equal(await remoteQuestion(args), null)
+    assert.equal(await remoteQuestion(args), null)
+    assert.equal(isRemoteBlocked(), false, '限流不应触发熔断')
+    assert.equal(calls, 2, '限流后仍应发起远程请求')
+  } finally {
+    globalThis.fetch = originalFetch
+    resetRemoteBreaker()
+  }
+})
+
 test('出题返回本轮评分；内容不合格重试不计熔断，仅网络错误计熔断', async () => {
   resetRemoteBreaker()
-  const aiSettings = { provider: 'remote', baseURL: 'http://localhost:9/v1', apiKey: 'k', model: 'm' }
+  const aiSettings = { provider: 'custom', baseURL: 'http://localhost:9/v1', apiKey: 'k', model: 'm', enableSearch: true }
   const summary = { education: '', skills: [], projects: [{ name: '项目', detail: '限流' }], work: [], targetRole: '' }
   const settings = { companyMode: 'general', company: '', role: '', difficulty: 'medium' }
   const history = [{ q: '第一个问题？', a: '我用了限流。', tier: 2 }]
@@ -91,9 +160,32 @@ test('出题返回本轮评分；内容不合格重试不计熔断，仅网络�
   }
 })
 
+test('changing to local mode during the remote question never retries with the old provider', async () => {
+  resetRemoteBreaker()
+  const originalFetch = globalThis.fetch
+  const aiSettings = { provider: 'custom', baseURL: 'http://localhost:9/v1', apiKey: 'k', model: 'm' }
+  const summary = { education: '', skills: [], projects: [], work: [], targetRole: '' }
+  const settings = { companyMode: 'general', company: '', role: '', difficulty: 'medium' }
+  let transportEnabled = true
+  let calls = 0
+  globalThis.fetch = async () => {
+    calls += 1
+    transportEnabled = false
+    return { ok: true, json: async () => ({ choices: [{ message: { content: '短' } }] }) }
+  }
+  try {
+    assert.equal(await remoteQuestion({ aiSettings, summary, settings, tier: 2, history: [], asked: new Set(), allowed: () => transportEnabled }), null)
+    assert.equal(calls, 1)
+    assert.equal(isRemoteBlocked(), false)
+  } finally {
+    globalThis.fetch = originalFetch
+    resetRemoteBreaker()
+  }
+})
+
 test('researchRole：联网研究携带 enable_search，返回归一化 brief', async () => {
   resetRemoteBreaker()
-  const aiSettings = { provider: 'remote', baseURL: 'http://localhost:9/v1', apiKey: 'k', model: 'm' }
+  const aiSettings = { provider: 'custom', baseURL: 'http://localhost:9/v1', apiKey: 'k', model: 'm', enableSearch: true }
   const originalFetch = globalThis.fetch
   let body = null
   globalThis.fetch = async (url, options) => {
@@ -115,7 +207,7 @@ test('researchRole：联网研究携带 enable_search，返回归一化 brief', 
 
 test('researchRole：网络失败计熔断一次、解析失败不计熔断、关闭联网直接跳过', async () => {
   resetRemoteBreaker()
-  const aiSettings = { provider: 'remote', baseURL: 'http://localhost:9/v1', apiKey: 'k', model: 'm' }
+  const aiSettings = { provider: 'custom', baseURL: 'http://localhost:9/v1', apiKey: 'k', model: 'm', enableSearch: true }
   const originalFetch = globalThis.fetch
   try {
     globalThis.fetch = async () => { throw new Error('network down') }
@@ -137,7 +229,7 @@ test('researchRole：网络失败计熔断一次、解析失败不计熔断、�
 
 test('岗位 brief 注入出题 prompt：系统提示词携带职责参考与来源，主调用不带 enable_search', async () => {
   resetRemoteBreaker()
-  const aiSettings = { provider: 'remote', baseURL: 'http://localhost:9/v1', apiKey: 'k', model: 'm' }
+  const aiSettings = { provider: 'custom', baseURL: 'http://localhost:9/v1', apiKey: 'k', model: 'm', enableSearch: true }
   const summary = { education: '本科', skills: ['Excel'], projects: [], work: [], targetRole: '文员' }
   const settings = { companyMode: 'general', company: '', role: '文员', difficulty: 'auto' }
   const brief = matchRoleKnowledge('文员')
@@ -170,6 +262,21 @@ test('partialQuestion：从闭合/未闭合流式 JSON 增量提取 question，�
   assert.equal(partialQuestion('{"question":"带\\"引号\\"的问题'), '带"引号"的问题')
   assert.equal(partialQuestion('纯文本问题，没有 JSON'), null)
   assert.equal(partialQuestion('{"score":70}'), null)
+})
+
+test('出题配比 prompt：非技术岗禁止技术追问，技术岗限定比例，均注入通用高频题库', () => {
+  const summary = { education: '本科', skills: ['Python', '办公软件'], projects: [], work: [], targetRole: '行政助理' }
+  const settings = { companyMode: 'general', company: '', role: '行政助理', difficulty: 'auto' }
+  const prompt = interviewerSystemPrompt(summary, settings, 2)
+  assert.ok(prompt.includes('第一个问题固定为开场问候') && prompt.includes('自我介绍'), '开场应为问候+自我介绍，不得直接追问项目')
+  assert.ok(prompt.includes('禁止追问编程'), '非技术岗应禁止技术追问')
+  assert.ok(prompt.includes('通用高频问题参考'), '应注入通用高频题库')
+  assert.ok(prompt.includes('职业规划') && prompt.includes('矛盾'), '题库应含职业规划与冲突处理类问题')
+  const techSummary = { ...summary, targetRole: '后端开发工程师' }
+  const techPrompt = interviewerSystemPrompt(techSummary, { ...settings, role: '后端开发工程师' }, 2)
+  assert.ok(techPrompt.includes('不超过总问题数的一半'), '技术岗应限定技术题比例')
+  assert.ok(!techPrompt.includes('禁止追问编程'), '技术岗不应禁止技术追问')
+  assert.ok(techPrompt.includes('通用高频问题参考'), '技术岗也应注入通用题库')
 })
 
 test('地狱档远程 prompt 毒舌人格：含「毒舌」与「对不起，下一位」，不再「绝不讽刺」', () => {

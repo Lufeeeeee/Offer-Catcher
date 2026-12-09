@@ -36,7 +36,7 @@ function fromBase64(b64) {
 }
 
 function publicRec(rec) {
-  return { id: rec.id, name: rec.name, intent: rec.intent || '', templateId: rec.templateId, size: rec.size, createdAt: rec.createdAt }
+  return { id: rec.id, name: rec.name, intent: rec.intent || '', templateId: rec.templateId, size: rec.size, createdAt: rec.createdAt, editable: !!rec.sourceInfo }
 }
 
 export function listLocalResumes() {

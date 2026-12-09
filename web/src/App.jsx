@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { AnimatePresence } from 'framer-motion'
 import {
+  Archive,
   Briefcase,
   Check,
   Clock3,
@@ -18,6 +19,8 @@ import UploadStage from './components/UploadStage'
 import ConfigureStage from './components/ConfigureStage'
 import InterviewStage from './components/InterviewStage'
 import ReportStage from './components/ReportStage'
+import PracticeHistory from './components/PracticeHistory'
+import { buildResumeSuggestions } from './lib/resumeSuggestions'
 import ConfirmDialog from './components/ConfirmDialog'
 import HireCelebration from './components/HireCelebration'
 import useInterview from './hooks/useInterview'
@@ -25,7 +28,7 @@ import { engineLabel } from './lib/ai'
 import { difficultyById } from './lib/engine'
 import { cx } from './lib/utils'
 
-function Header({ stage, engine, onReset, soundOn, onToggleSound, onOpenSettings, onHome }) {
+function Header({ stage, engine, onReset, soundOn, onToggleSound, onOpenSettings, onOpenHistory, historyDisabled, onHome }) {
   const activeStep = stage === 'interview' ? 1 : stage === 'report' ? 2 : 0
   const steps = ['简历与设置', '模拟面试', '教练复盘']
 
@@ -40,7 +43,7 @@ function Header({ stage, engine, onReset, soundOn, onToggleSound, onOpenSettings
           </span>
         </button>
 
-        <div className="absolute left-1/2 hidden -translate-x-1/2 items-center lg:flex">
+        <div className="absolute left-1/2 hidden -translate-x-1/2 items-center xl:flex">
           {steps.map((step, index) => (
             <div key={step} className="flex items-center">
               <div className="flex items-center gap-2">
@@ -74,6 +77,16 @@ function Header({ stage, engine, onReset, soundOn, onToggleSound, onOpenSettings
           </button>
           <button
             type="button"
+            onClick={onOpenHistory}
+            disabled={historyDisabled}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-paper hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
+            title="练习历史"
+            aria-label="练习历史"
+          >
+            <Archive size={17} />
+          </button>
+          <button
+            type="button"
             onClick={onOpenSettings}
             className="flex h-9 w-9 items-center justify-center rounded-full text-muted transition-colors hover:bg-paper hover:text-ink"
             aria-label="AI 引擎设置"
@@ -84,7 +97,8 @@ function Header({ stage, engine, onReset, soundOn, onToggleSound, onOpenSettings
             type="button"
             onClick={onToggleSound}
             className="flex h-9 w-9 items-center justify-center rounded-full text-muted transition-colors hover:bg-paper hover:text-ink"
-            aria-label={soundOn ? '关闭语音' : '开启语音'}
+            aria-label={soundOn ? '关闭自动朗读' : '开启自动朗读'}
+            title={soundOn ? '关闭自动朗读' : '开启自动朗读'}
           >
             {soundOn ? <Volume2 size={17} /> : <VolumeX size={17} />}
           </button>
@@ -172,39 +186,90 @@ function Sidebar({ stage, fileName, settings, difficulty, answerCount }) {
 
 export default function App() {
   const {
-    stage, parsing, parseInfo, fileName, error, summary,
-    mode, setMode, company, setCompany, role, setRole, difficulty, setDifficulty,
-    lockedSettings, messages, interaction, recording, seconds, interim, streamingText, draft, setDraft,
+    stage, parsing, parseInfo, fileName, error, summary, resumeOrigin,
+    mode, setMode, company, setCompany, role, setRole, difficulty, setDifficulty, jdText, setJdText, jdRequirements, setJdRequirements,
+    lockedSettings, messages, interaction, recording, micActivity, seconds, interim, streamingText, draft, setDraft, speechNotice,
+    voicePreferences, voiceActivity, voiceNotice, updateVoicePreferences, stopVoice, gender, setGender, spokenChars,
     tier, answerCount, soundOn, toggleSound, confirmOpen, setConfirmOpen,
     settingsOpen, setSettingsOpen, aiSettings, effectiveSettings, cloudActive, report, reportLoading, reportEnhancing, reportError,
-    satisfaction, celebration, proceedFromCelebration, demoRunning,
+    redos, saveRedo, history, historyError, removeHistory, requirementCoverage,
+    satisfaction, satEffect, celebration, proceedFromCelebration, demoRunning, aiTakeover, toggleAiTakeover,
+    robotHint, hintLoading, requestHint, robotState,
     roundsRef, chatRef,
-    handleFile, handleSample, handleAgentResume, handleDrop, startInterview, startAutoDemo, submitAnswer, toggleMic,
+    handleFile, handleSample, handleAgentResume, handlePasteResume, handleDrop, startInterview, startAutoDemo, submitAnswer, toggleMic,
     confirmEnd, reset, handleSaveSettings, replayQuestion, generateReport,
   } = useInterview()
-  const [agentOpen, setAgentOpen] = useState(false)
+  const [agentPhase, setAgentPhase] = useState(null)
+  const [pendingSuggestion, setPendingSuggestion] = useState(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyId, setHistoryId] = useState(null)
+  const archived = history.find((item) => item.id === historyId)
+  const visibleStage = archived ? 'report' : stage
+  const resumeSuggestions = !lockedSettings?.demo && stage === 'report'
+    ? buildResumeSuggestions(roundsRef.current, redos, summary?.rawText) : []
+
+  const openHistory = () => setHistoryOpen(true)
+  const closeAgent = () => {
+    setAgentPhase(null)
+    setPendingSuggestion(null)
+  }
+  const openResumeSuggestion = (suggestion) => {
+    const row = roundsRef.current[suggestion.round - 1]
+    const sourceText = suggestion.source === 'redo' ? redos[suggestion.round]?.answer : row?.a
+    if (!sourceText?.includes(suggestion.quote)) return
+    setPendingSuggestion({ ...suggestion, sourceText, summary, origin: resumeOrigin })
+    setAgentPhase('chat')
+  }
+  const resetFlow = () => {
+    if (archived) setHistoryId(null)
+    else reset()
+  }
 
   return (
     <div className="min-h-screen bg-paper text-ink">
       <Header
-        stage={stage}
+        stage={visibleStage}
         engine={engineLabel(effectiveSettings)}
-        onReset={reset}
+        onReset={resetFlow}
         soundOn={soundOn}
         onToggleSound={toggleSound}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenHistory={openHistory}
+        historyDisabled={recording || demoRunning}
         onHome={() => { window.location.hash = '#/' }}
       />
 
       <main className="mx-auto max-w-[1440px] px-5 py-6 lg:px-8 lg:py-8">
         <div className="mb-5 flex items-center justify-between rounded-[12px] border border-[#e5e6f5] bg-[#f8f8fd] px-4 py-2.5 text-[11px] text-muted lg:hidden">
           <span className="flex items-center gap-2"><Sparkles size={12} className="text-accent" /> {engineLabel(effectiveSettings)}</span>
-          <span>0{stage === 'interview' ? 2 : stage === 'report' ? 3 : 1} / 03</span>
+          <span>0{visibleStage === 'interview' ? 2 : visibleStage === 'report' ? 3 : 1} / 03</span>
         </div>
+        {historyError && (
+          <p role="status" className="mb-4 rounded-lg border border-[#ead8bc] bg-[#fffcf6] px-4 py-2.5 text-sm text-[#72491b]">{historyError}</p>
+        )}
 
         <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_310px]">
           <AnimatePresence mode="wait">
-            {stage === 'upload' && (
+            {archived && (
+              <div key={archived.id} className="min-w-0 space-y-4">
+                <button type="button" onClick={() => setHistoryId(null)} className="rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium hover:border-accent focus-visible:outline-accent">
+                  返回当前练习
+                </button>
+                <ReportStage
+                  key={archived.id}
+                  report={archived.report}
+                  rounds={archived.rounds}
+                  settings={archived.settings}
+                  historyMode
+                  redos={archived.redos}
+                  requirementCoverage={archived.requirementCoverage}
+                  onSaveRedo={(attempt) => saveRedo(attempt, archived)}
+                  onOpenHistory={openHistory}
+                  onReset={() => setHistoryId(null)}
+                />
+              </div>
+            )}
+            {!archived && stage === 'upload' && (
               <UploadStage
                 key="upload"
                 parsing={parsing}
@@ -212,12 +277,15 @@ export default function App() {
                 fileName={fileName}
                 error={error}
                 onSample={startAutoDemo}
-                onAgent={() => setAgentOpen(true)}
+                onLoadSample={handleSample}
+                onAgent={() => setAgentPhase('chat')}
+                onHistory={() => setAgentPhase('history')}
+                onPasteResume={handlePasteResume}
                 onFile={handleFile}
                 onDrop={handleDrop}
               />
             )}
-            {stage === 'configure' && (
+            {!archived && stage === 'configure' && (
               <ConfigureStage
                 key="configure"
                 summary={summary}
@@ -230,10 +298,16 @@ export default function App() {
                 setRole={setRole}
                 difficulty={difficulty}
                 setDifficulty={setDifficulty}
+                jdText={jdText}
+                setJdText={setJdText}
+                jdRequirements={jdRequirements}
+                setJdRequirements={setJdRequirements}
+                voicePreferences={voicePreferences}
+                onVoicePreferencesChange={updateVoicePreferences}
                 onStart={() => startInterview()}
               />
             )}
-            {stage === 'interview' && lockedSettings && (
+            {!archived && stage === 'interview' && lockedSettings && (
               <InterviewStage
                 key="interview"
                 messages={messages}
@@ -241,21 +315,39 @@ export default function App() {
                 tier={tier}
                 interaction={interaction}
                 recording={recording}
+                micActivity={micActivity}
                 seconds={seconds}
                 interim={interim}
                 streamingText={streamingText}
                 draft={draft}
                 setDraft={setDraft}
+                speechNotice={speechNotice}
+                voicePreferences={voicePreferences}
+                voiceActivity={voiceActivity}
+                gender={gender}
+                onGenderChange={setGender}
+                spokenChars={spokenChars}
+                voiceNotice={voiceNotice}
+                onVoicePreferencesChange={updateVoicePreferences}
+                onStopVoice={stopVoice}
+                answerCount={answerCount}
                 onMic={toggleMic}
                 onSend={() => submitAnswer(draft)}
                 onEnd={() => setConfirmOpen(true)}
                 onSpeak={replayQuestion}
                 chatRef={chatRef}
                 satisfaction={satisfaction}
+                satEffect={satEffect}
                 demoRunning={demoRunning}
+                aiTakeover={aiTakeover}
+                onAiTakeover={toggleAiTakeover}
+                robotHint={robotHint}
+                robotState={robotState}
+                hintLoading={hintLoading}
+                onRequestHint={requestHint}
               />
             )}
-            {stage === 'report' && lockedSettings && (
+            {!archived && stage === 'report' && lockedSettings && (
               <ReportStage
                 key="report"
                 report={report}
@@ -264,18 +356,24 @@ export default function App() {
                 reportError={reportError}
                 rounds={roundsRef.current}
                 settings={lockedSettings}
+                redos={redos}
+                onSaveRedo={(attempt) => saveRedo(attempt)}
+                requirementCoverage={requirementCoverage}
+                resumeSuggestions={resumeSuggestions}
+                onRecallSuggestion={openResumeSuggestion}
+                onOpenHistory={openHistory}
                 onReset={reset}
-                onRetry={generateReport}
+                onRetry={() => generateReport()}
               />
             )}
           </AnimatePresence>
 
           <Sidebar
-            stage={stage}
-            fileName={fileName}
-            settings={lockedSettings}
-            difficulty={lockedSettings?.difficulty || difficulty}
-            answerCount={answerCount}
+            stage={visibleStage}
+            fileName={archived ? '' : fileName}
+            settings={archived?.settings || lockedSettings}
+            difficulty={archived?.settings.difficulty || lockedSettings?.difficulty || difficulty}
+            answerCount={archived?.rounds.length ?? answerCount}
           />
         </div>
       </main>
@@ -290,13 +388,23 @@ export default function App() {
       </AnimatePresence>
       <ConfirmDialog open={confirmOpen} onCancel={() => setConfirmOpen(false)} onConfirm={confirmEnd} settings={lockedSettings} />
       <SettingsModal open={settingsOpen} settings={aiSettings} cloudActive={cloudActive} onSave={handleSaveSettings} onClose={() => setSettingsOpen(false)} />
+      <PracticeHistory
+        open={historyOpen}
+        entries={history}
+        storageError={historyError}
+        onOpen={(entry) => { setHistoryId(entry.id); setHistoryOpen(false) }}
+        onDelete={(id) => { if (removeHistory(id) && id === historyId) setHistoryId(null) }}
+        onClose={() => setHistoryOpen(false)}
+      />
       <ResumeAgent
-        open={agentOpen}
+        open={!!agentPhase}
+        initialPhase={agentPhase || 'chat'}
+        pendingSuggestion={pendingSuggestion}
         aiSettings={effectiveSettings}
-        onClose={() => setAgentOpen(false)}
-        onComplete={(text, name) => {
-          setAgentOpen(false)
-          handleAgentResume(text, name)
+        onClose={closeAgent}
+        onComplete={(text, name, origin) => {
+          closeAgent()
+          handleAgentResume(text, name, origin)
         }}
       />
     </div>

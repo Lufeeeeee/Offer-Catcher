@@ -1,5 +1,7 @@
 // 共享填充计划：预览 templateFill 与下载 docxFill 共用，保证「所见即下载所得」。
 // 目标：① 用户内容尽量落位（缺失分区从孤儿槽位/超充分组救援）；② 样张假经历零残留（未分配 body 一律隐藏）。
+import { INTENT_LABEL } from './slotAssociate.js'
+
 const norm = (s) => String(s || '').replace(/\s+/g, '').trim()
 
 // 分区内容 → 段落数组 [{text,bold}]
@@ -56,6 +58,18 @@ const area = (s) => (s.box ? s.box.w * s.box.h : 0)
 const isTiny = (s) => !!s.box && (s.box.w < 40 || s.box.h < 12)
 
 const INFO_LABEL = /^(姓名|年龄|籍贯|民族|学历|专业|政治面貌|健康状况|生日|身高|体重|婚姻|电话|手机|邮箱|地址|性别)[:：]/
+const SPARE_IDENTITY_LABEL = /^(籍贯|地址|所在地|性别|生日|年龄|民族|婚姻(?:状况)?|身高|体重|政治面貌|健康状况)[:：]/
+export function fillIntentParts(parts, sec) {
+  const index = parts.findIndex((part) => INTENT_LABEL.test(part))
+  if (index < 0) return parts
+  const part = parts[index]
+  const label = part.match(INTENT_LABEL)[0]
+  const value = sec.intent || '未提及'
+  const result = parts.map((text, i) => i < index && /^[一-鿿]{2,4}$/.test(norm(text)) ? sec.name : text)
+  if (norm(part).replace(/[:：]$/, '') === label && index + 1 < parts.length) result[index + 1] = value
+  else result[index] = `${part.slice(0, part.indexOf(label))}${label}：${value}`
+  return result
+}
 const RESCUE_ORDER = ['education', 'skills', 'work', 'projects', 'selfEval']
 const SECTION_LABELS = {
   education: '教育背景', skills: '专业技能', work: '工作经历', projects: '项目经历', selfEval: '自我评价',
@@ -73,8 +87,26 @@ export function identityText(raw, sec) {
   return t || sec.name
 }
 
+function placeIntent(assoc, sec, { inject, list, hide, nameKeep }) {
+  if (!sec.intent || assoc.some((slot) => (
+    (slot.kind === 'intent' && INTENT_LABEL.test(slot.text)) || slot.fill === 'intent'
+    || (nameKeep.has(slot) && identityText(slot.text, sec) === `${sec.name} · ${sec.intent}`)
+  ))) return ''
+  if ([...inject.values()].some((paras) => paras.some(({ text }) => INTENT_LABEL.test(text) && text.includes(sec.intent)))) return ''
+
+  const text = `求职意向：${sec.intent}`
+  const rank = (slot) => SPARE_IDENTITY_LABEL.test(norm(slot.text)) ? 0 : slot.section === 'info' ? 1 : !slot.section ? 2 : 3
+  const spare = assoc.filter((slot) => slot.kind === 'body' && hide.has(slot) && !list.has(slot)
+    && !inject.has(slot) && (!slot.box || (slot.box.w >= 100 && needPx([{ text }], slot.box.w, 16) <= slot.box.h - 4)))
+    .sort((a, b) => rank(a) - rank(b) || (rank(a) <= 1 ? (b.box?.w ?? 0) - (a.box?.w ?? 0) : 0)
+      || (a.box && b.box ? a.box.y - b.box.y : a.order - b.order))[0]
+  if (!spare) return text
+  hide.delete(spare)
+  list.set(spare, text)
+  return ''
+}
+
 // assoc: associateSlots 输出；sec: buildSections 输出。
-// 返回 { inject: Map(slot→paras), list: Map(slot→text), hide: Set(slot), nameKeep: Set(slot) }
 export function planFill(assoc, sec) {
   const inject = new Map()
   const list = new Map()
@@ -184,7 +216,7 @@ export function planFill(assoc, sec) {
   }
 
   // 仍有内容无处落位时，以明确小标题追加到最大正文槽；不得互换不同栏目的内容。
-  const spare = body.filter((s) => hide.has(s) && !isTiny(s)).sort((a, b) => area(b) - area(a))
+  const spare = body.filter((s) => hide.has(s) && !list.has(s) && !isTiny(s)).sort((a, b) => area(b) - area(a))
   for (const target of deferred) {
     const paras = target === 'selfEval' && sec.selfEvalBrief?.length
       ? sec.selfEvalBrief.map((text) => ({ text, bold: false }))
@@ -216,5 +248,7 @@ export function planFill(assoc, sec) {
   }
   // 兜底：任何未 inject/list/nameKeep 的 body 槽位一律隐藏（样张假经历零残留）
   for (const s of body) if (!inject.has(s) && !list.has(s) && !nameKeep.has(s)) hide.add(s)
-  return { inject, list, hide, nameKeep, relabel }
+  for (const s of list.keys()) hide.delete(s)
+  const intentFallback = placeIntent(assoc, sec, { inject, list, hide, nameKeep })
+  return { inject, list, hide, nameKeep, relabel, intentFallback }
 }

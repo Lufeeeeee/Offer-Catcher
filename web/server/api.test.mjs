@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, readFile, writeFile, readdir } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, readFile, writeFile, readdir } from 'node:fs/promises'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { ownerHash } from './store.mjs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { once } from 'node:events'
@@ -17,26 +19,27 @@ const INFO = {
   selfEval: '关注工程效率与用户体验。',
 }
 
-const post = (base, route, body) => fetch(base + route, {
+const ownerToken = randomBytes(32).toString('hex')
+const ownerHeaders = { 'X-Resume-Owner': ownerToken }
+const post = (base, route, body, owner = ownerHeaders) => fetch(base + route, {
   method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
+  headers: { 'Content-Type': 'application/json', ...owner },
   body: JSON.stringify(body),
 })
 
 test('简历 Agent 后端：模板/优化/生成/历史/再次下载', async (t) => {
   // 测试数据写入独立临时目录，不污染正式简历历史。
   const dataDir = await mkdtemp(path.join(tmpdir(), 'offer-catcher-api-'))
-  process.env.OFFER_CATCHER_DATA_DIR = dataDir
-  const { createApiServer } = await import(`../server/index.mjs?test=${Date.now()}`)
-  const server = createApiServer()
+  const { createApiServer } = await import('./index.mjs')
+  const server = createApiServer({ dataDir })
+  const ownerDir = path.join(dataDir, 'owners', ownerHash(ownerToken))
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const base = `http://127.0.0.1:${server.address().port}`
+  const owned = (route, options) => fetch(base + route, { ...options, headers: ownerHeaders })
   t.after(async () => {
-    server.close()
-    await once(server, 'close')
+    await new Promise((resolve) => { server.close(resolve); server.closeAllConnections() })
     await rm(dataDir, { recursive: true, force: true })
-    delete process.env.OFFER_CATCHER_DATA_DIR
   })
 
   await t.test('health 与 157 款轻量模板目录，名称更新且自然排序', async () => {
@@ -95,39 +98,57 @@ test('简历 Agent 后端：模板/优化/生成/历史/再次下载', async (t)
   })
 
   await t.test('历史列表脱敏、详情含原始信息，原文件可再次下载', async () => {
-    const list = await (await fetch(base + '/api/resumes')).json()
+    const list = await (await owned('/api/resumes')).json()
     const rec = list.find((x) => x.id === resumeId)
     assert.ok(rec)
     assert.equal(rec.name, '林然')
     assert.equal(rec.templateId, '单页44')
     assert.equal(rec.size, generated.length)
     assert.deepEqual(Object.keys(rec).sort(), ['createdAt', 'id', 'intent', 'name', 'size', 'templateId'].sort())
-    const meta = await (await fetch(base + '/api/resumes/' + resumeId + '/meta')).json()
+    const meta = await (await owned('/api/resumes/' + resumeId + '/meta')).json()
     assert.equal(meta.sourceInfo.name, '林然')
     assert.equal(meta.sourceInfo.projectsRaw, INFO.projectsRaw)
     assert.equal(meta.file, undefined)
-    const res = await fetch(base + '/api/resumes/' + resumeId)
+    const res = await owned('/api/resumes/' + resumeId)
     assert.equal(res.status, 200)
     const again = new Uint8Array(await res.arrayBuffer())
     assert.deepEqual(again, generated)
   })
 
-  await t.test('旧记录没有 sourceInfo 时仍可查看详情和下载', async () => {
+  await t.test('无主旧记录原样保留，不进入任何所有者的历史或详情', async () => {
     const db = path.join(dataDir, 'resumes.json')
-    const all = JSON.parse(await readFile(db, 'utf8'))
-    await writeFile(path.join(dataDir, 'resumes', 'legacy.docx'), generated)
-    all.unshift({
-      id: 'legacy', name: '旧简历', intent: '', templateId: '单页44',
-      file: 'legacy.docx', size: generated.length, createdAt: new Date().toISOString(),
-    })
-    await writeFile(db, JSON.stringify(all, null, 2))
-    const meta = await (await fetch(base + '/api/resumes/legacy/meta')).json()
-    assert.equal(meta.sourceInfo, null)
-    assert.equal((await fetch(base + '/api/resumes/legacy')).status, 200)
+    const legacyId = randomUUID()
+    const legacyDocx = path.join(dataDir, 'resumes', `${legacyId}.docx`)
+    const legacyDb = JSON.stringify([{ id: legacyId, name: '旧简历', file: `${legacyId}.docx` }])
+    await mkdir(path.dirname(legacyDocx))
+    await writeFile(legacyDocx, generated)
+    await writeFile(db, legacyDb)
+    assert.equal((await owned(`/api/resumes/${legacyId}/meta`)).status, 404)
+    assert.equal((await owned(`/api/resumes/${legacyId}`)).status, 404)
+    assert.equal((await owned(`/api/resumes/${legacyId}`, { method: 'DELETE' })).status, 404)
+    assert.ok(!(await (await owned('/api/resumes')).json()).some((rec) => rec.id === legacyId))
+    assert.equal(await readFile(db, 'utf8'), legacyDb)
+    assert.deepEqual(new Uint8Array(await readFile(legacyDocx)), generated)
+  })
+
+  await t.test('另一浏览器及无凭据请求无法枚举、读取、下载或删除所有者的记录', async () => {
+    const stranger = (route, method = 'GET') => fetch(base + route, { method, headers: { 'X-Resume-Owner': '4f'.repeat(32) } })
+    assert.deepEqual(await (await stranger('/api/resumes')).json(), [])
+    assert.equal((await stranger(`/api/resumes/${resumeId}/meta`)).status, 404)
+    assert.equal((await stranger(`/api/resumes/${resumeId}`)).status, 404)
+    assert.equal((await stranger(`/api/resumes/${resumeId}`, 'DELETE')).status, 404)
+    assert.equal((await fetch(base + '/api/resumes')).status, 401)
+    assert.equal((await fetch(base + `/api/resumes/${resumeId}/meta`)).status, 401)
+    assert.equal((await fetch(base + `/api/resumes/${resumeId}`)).status, 401)
+    assert.equal((await fetch(base + `/api/resumes/${resumeId}`, { method: 'DELETE' })).status, 401)
+    assert.equal((await post(base, '/api/generate', { templateId: '单页44', info: INFO }, {})).status, 401)
+    const mine = await owned(`/api/resumes/${resumeId}`)
+    assert.equal(mine.status, 200)
+    assert.equal(mine.headers.get('Cache-Control'), 'no-store')
   })
 
   await t.test('读取历史信息并修改后生成新 ID，旧版本保持可下载', async () => {
-    const meta = await (await fetch(base + '/api/resumes/' + resumeId + '/meta')).json()
+    const meta = await (await owned('/api/resumes/' + resumeId + '/meta')).json()
     const res = await post(base, '/api/generate', {
       templateId: meta.templateId,
       info: { ...meta.sourceInfo, name: '林然新版' },
@@ -136,8 +157,8 @@ test('简历 Agent 后端：模板/优化/生成/历史/再次下载', async (t)
     secondId = res.headers.get('x-resume-id')
     assert.ok(secondId)
     assert.notEqual(secondId, resumeId)
-    assert.equal((await fetch(base + '/api/resumes/' + resumeId)).status, 200)
-    assert.equal((await fetch(base + '/api/resumes/' + secondId)).status, 200)
+    assert.equal((await owned('/api/resumes/' + resumeId)).status, 200)
+    assert.equal((await owned('/api/resumes/' + secondId)).status, 200)
   })
 
   await t.test('坏 JSON、超限、字段类型、错误方法与未知资源返回稳定错误', async () => {
@@ -170,11 +191,11 @@ test('简历 Agent 后端：模板/优化/生成/历史/再次下载', async (t)
     assert.equal(wrongMethod.headers.get('allow'), 'GET')
     assert.equal((await wrongMethod.json()).code, 'METHOD_NOT_ALLOWED')
     assert.equal((await fetch(base + '/api/not-found')).status, 404)
-    assert.equal((await fetch(base + '/api/resumes/missing')).status, 404)
+    assert.equal((await owned('/api/resumes/missing')).status, 404)
   })
 
   await t.test('并发生成串行提交索引，不丢记录且 JSON 始终可解析', async () => {
-    const before = (await (await fetch(base + '/api/resumes')).json()).length
+    const before = (await (await owned('/api/resumes')).json()).length
     const results = await Promise.all(Array.from({ length: 4 }, async (_, i) => {
       const res = await post(base, '/api/generate', {
         templateId: '单页44', info: { ...INFO, name: `并发候选人${i}` },
@@ -183,30 +204,30 @@ test('简历 Agent 后端：模板/优化/生成/历史/再次下载', async (t)
       return { status: res.status, id: res.headers.get('x-resume-id'), size: bytes.byteLength }
     }))
     assert.ok(results.every((x) => x.status === 200 && x.id && x.size > 10000))
-    const list = await (await fetch(base + '/api/resumes')).json()
+    const list = await (await owned('/api/resumes')).json()
     assert.equal(list.length, before + 4)
     assert.ok(results.every((x) => list.some((rec) => rec.id === x.id)))
-    const disk = JSON.parse(await readFile(path.join(dataDir, 'resumes.json'), 'utf8'))
+    const disk = JSON.parse(await readFile(path.join(ownerDir, 'resumes.json'), 'utf8'))
     assert.equal(disk.length, before + 4)
     assert.equal(new Set(disk.map((x) => x.id)).size, disk.length)
   })
 
   await t.test('删除返回 204，文件移除且详情、下载、重复删除均为 404', async () => {
-    const res = await fetch(base + '/api/resumes/' + secondId, { method: 'DELETE' })
+    const res = await owned('/api/resumes/' + secondId, { method: 'DELETE' })
     assert.equal(res.status, 204)
-    assert.equal((await fetch(base + '/api/resumes/' + secondId + '/meta')).status, 404)
-    assert.equal((await fetch(base + '/api/resumes/' + secondId)).status, 404)
-    assert.equal((await fetch(base + '/api/resumes/' + secondId, { method: 'DELETE' })).status, 404)
-    assert.ok(!(await readdir(path.join(dataDir, 'resumes'))).includes(secondId + '.docx'))
-    assert.equal((await fetch(base + '/api/resumes/' + resumeId)).status, 200)
+    assert.equal((await owned('/api/resumes/' + secondId + '/meta')).status, 404)
+    assert.equal((await owned('/api/resumes/' + secondId)).status, 404)
+    assert.equal((await owned('/api/resumes/' + secondId, { method: 'DELETE' })).status, 404)
+    assert.ok(!(await readdir(ownerDir)).includes(secondId + '.docx'))
+    assert.equal((await owned('/api/resumes/' + resumeId)).status, 200)
   })
 
   await t.test('损坏数据库返回 500 且不被重置，生成失败不遗留新文件', async () => {
-    const db = path.join(dataDir, 'resumes.json')
-    const dir = path.join(dataDir, 'resumes')
+    const db = path.join(ownerDir, 'resumes.json')
+    const dir = ownerDir
     const before = (await readdir(dir)).sort()
     await writeFile(db, '{broken')
-    const list = await fetch(base + '/api/resumes')
+    const list = await owned('/api/resumes')
     assert.equal(list.status, 500)
     assert.equal((await list.json()).code, 'INTERNAL_ERROR')
     assert.equal(await readFile(db, 'utf8'), '{broken')

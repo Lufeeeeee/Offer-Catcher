@@ -1,5 +1,4 @@
-// 满意度满 100 的入职庆祝：全屏深色 overlay + canvas 烟花（火箭升空爆炸、粒子重力淡出），
-// 居中显示「恭喜你被入职了」，点击按钮或 8 秒后自动进入复盘报告。卸载时清理 RAF 与定时器。
+// The scripted demo can celebrate completion without making a hiring claim.
 import { useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { PartyPopper } from 'lucide-react'
@@ -127,9 +126,9 @@ export default function HireCelebration({ onProceed }) {
         <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#ffd166]/15 text-[#ffd166]">
           <PartyPopper size={26} />
         </span>
-        <h2 className="mt-5 text-2xl font-bold tracking-[-0.02em] text-white">恭喜你被入职了</h2>
+        <h2 className="mt-5 text-2xl font-bold tracking-[-0.02em] text-white">满意度满格 · 达到录用标准</h2>
         <p className="mt-3 text-[13px] leading-6 text-white/60">
-          满意度达到 100，面试官对你的表现非常满意，当场决定录用你。
+          恭喜完成本场面试挑战！接下来可以查看本场复盘，挑一个问题试试同题再答。练习结果不代表真实招聘结论。
         </p>
         <button
           type="button"

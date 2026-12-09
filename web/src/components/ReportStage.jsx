@@ -1,315 +1,396 @@
-import { motion } from 'framer-motion'
-import { AlertTriangle, CheckCircle2, ChevronRight, FileText, Loader2, RotateCcw, Sparkles, Target } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, ArrowDownRight, FileText, History, Loader2, RotateCcw, Target } from 'lucide-react'
 import Avatar from './Avatar'
-import { hireVerdict, tierLabel } from '../lib/engine'
-import { cx } from '../lib/utils'
+import { assessPracticeAnswer, comparePracticeAnswers, PRACTICE_RUBRIC_VERSION } from '../lib/practiceRubric'
+import { tierLabel } from '../lib/engine'
 
-const SCORE_META = [
-  { key: 'technical', label: '专业能力', bar: 'bg-accent', dot: 'bg-accent' },
-  { key: 'expression', label: '表达能力', bar: 'bg-[#d09b55]', dot: 'bg-[#d09b55]' },
-  { key: 'resilience', label: '抗压能力', bar: 'bg-coach', dot: 'bg-coach' },
-]
+const panel = 'rounded-[20px] border border-line bg-white p-5 sm:p-7'
+const button = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
+const primary = `${button} bg-ink text-white hover:bg-[#303239] disabled:cursor-not-allowed disabled:opacity-50`
+const secondary = `${button} border border-line bg-white text-ink hover:bg-paper`
+const label = 'text-xs font-semibold text-ink'
+const prose = 'break-words text-sm leading-7 text-muted'
+const quote = 'whitespace-pre-wrap break-words text-sm leading-7 text-ink [overflow-wrap:anywhere]'
+const list = (value) => Array.isArray(value) ? value : []
+const text = (value) => typeof value === 'string' ? value : ''
 
-function RadarChart({ data }) {
-  const center = { x: 140, y: 116 }
-  const radius = 78
-  const angles = [-90, 30, 150]
-  const point = (index, ratio = 1) => {
-    const angle = (angles[index] * Math.PI) / 180
-    return { x: center.x + Math.cos(angle) * radius * ratio, y: center.y + Math.sin(angle) * radius * ratio }
+const typeLabels = { project: '项目经历', concept: '概念与原理', scenario: '情境处理', general: '通用问答' }
+const coverageLabels = { answered: '已提问并回答', unanswered: '已提问，未留回答', unasked: '本次未提问' }
+
+function roundAnchor(round, number) {
+  return {
+    question: text(round?.q),
+    round: number,
+    type: round?.practice?.type,
+    rubricVersion: round?.practice?.rubricVersion ?? PRACTICE_RUBRIC_VERSION,
   }
-  const polygon = (ratio) => angles.map((_, index) => {
-    const p = point(index, ratio)
-    return `${p.x},${p.y}`
-  }).join(' ')
-  const valuePolygon = data.map((item, index) => {
-    const p = point(index, item.value / 100)
-    return `${p.x},${p.y}`
-  }).join(' ')
+}
 
+function verifiedAnswerQuote(answer, excerpt) {
+  if (!excerpt?.trim()) return ''
+  if (answer.includes(excerpt)) return excerpt
+  // The legacy report appended “…” to some snippets. Only quote the actual prefix.
+  if (excerpt.endsWith('…') && answer.startsWith(excerpt.slice(0, -1))) return excerpt.slice(0, -1)
+  return ''
+}
+
+function Comparison({ comparison }) {
+  if (!comparison.comparable) {
+    return <p className={prose}>原回答或新回答没有可对照的文本，暂不判断变化。</p>
+  }
+  const { added, missing, redo } = comparison
+  const nextPractice = redo.items.find((item) => item.status !== 'quoted' && item.id !== missing?.id)
   return (
-    <svg viewBox="0 0 290 235" className="mx-auto w-full max-w-[340px]" role="img" aria-label={data.map((d) => `${d.label}${d.value}分`).join('，')}>
-      {[0.25, 0.5, 0.75, 1].map((ratio) => (
-        <polygon key={ratio} points={polygon(ratio)} fill={ratio === 1 ? '#fafafb' : 'none'} stroke="#e3e5e9" strokeWidth="1" />
-      ))}
-      {angles.map((_, index) => {
-        const p = point(index)
-        return <line key={index} x1={center.x} y1={center.y} x2={p.x} y2={p.y} stroke="#e3e5e9" />
-      })}
-      <motion.polygon
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.7 }}
-        points={valuePolygon}
-        fill="rgba(81, 87, 217, 0.18)"
-        stroke="#5157d9"
-        strokeWidth="2"
-        strokeLinejoin="round"
-      />
-      {data.map((item, index) => {
-        const p = point(index, item.value / 100)
-        return <circle key={item.label} cx={p.x} cy={p.y} r="3.5" fill="#5157d9" stroke="white" strokeWidth="2" />
-      })}
-      <text x="140" y="20" textAnchor="middle" fontSize="12" fill="#62666f">专业能力</text>
-      <text x="250" y="170" textAnchor="end" fontSize="12" fill="#62666f">表达能力</text>
-      <text x="30" y="170" textAnchor="start" fontSize="12" fill="#62666f">抗压能力</text>
-    </svg>
+    <section aria-label="同题对照结果" className="space-y-3">
+      <h4 className="text-sm font-semibold text-ink">这两次回答有什么不同？</h4>
+      {!added && !missing && <p className={prose}>没有识别到明确的覆盖变化。这不代表两次回答质量相同。</p>}
+      <div className="grid gap-3 md:grid-cols-2">
+        {[[added, '这次新增', 'border-[#287a5b]'], [missing, '这次未再看到', 'border-[#846632]']].map(([item, title, border]) => item && (
+          <div key={title} className={`min-w-0 border-l-2 ${border} bg-white py-2 pl-3 pr-2`}>
+            <p className={label}>{title}：{item.label}</p>
+            <blockquote className={`mt-1 ${quote}`}>{item.quote}</blockquote>
+          </div>
+        ))}
+      </div>
+      {nextPractice && <p className={prose}><strong>还可以补：{nextPractice.label}。</strong> {nextPractice.prompt}</p>}
+      <p className="text-xs leading-5 text-muted">只比较本题文字中可识别的覆盖项，各列最多提示一项。引句内容未核实，覆盖变化不等于掌握程度变化。</p>
+    </section>
   )
 }
 
-export default function ReportStage({ report, reportLoading, reportEnhancing, reportError, rounds, settings, onReset, onRetry }) {
-  const radarData = report?.scores ? SCORE_META.map((m) => ({ label: m.label, value: report.scores[m.key] })) : []
-  const verdict = report && !report.insufficient && report.scores ? hireVerdict(report.scores, settings?.role) : null
+function RoundPractice({ round, number, open, saved, onSaveRedo, panelId }) {
+  const [draft, setDraft] = useState(null)
+  const [submitted, setSubmitted] = useState(null)
+  const field = useRef(null)
+  const editor = useRef(null)
+  const answer = text(round.a)
+  const question = text(round.q)
+  const type = round.practice?.type
+  const rubricVersion = round.practice?.rubricVersion ?? PRACTICE_RUBRIC_VERSION
+  const reviewed = submitted ?? text(saved?.answer)
+  const current = draft ?? reviewed
+  const analysis = useMemo(() => assessPracticeAnswer({ question, answer, round: number, type, rubricVersion }), [question, answer, number, type, rubricVersion])
+  const comparison = useMemo(() => open && reviewed.trim() && reviewed === current
+    ? comparePracticeAnswers({ question, originalAnswer: answer, redoAnswer: reviewed, round: number, type, rubricVersion }) : null,
+  [open, reviewed, current, question, answer, number, type, rubricVersion])
+
+  useEffect(() => {
+    if (!open) return
+    editor.current?.scrollIntoView({ block: 'nearest' })
+    field.current?.focus({ preventScroll: true })
+  }, [open])
+
+  const compare = () => {
+    if (!current.trim() || analysis.status === 'unsupported-rubric') return
+    const result = comparePracticeAnswers({ ...roundAnchor(round, number), originalAnswer: answer, redoAnswer: current })
+    setSubmitted(current)
+    onSaveRedo?.({ round: number, answer: current, comparison: result })
+  }
 
   return (
-    <motion.div key="report" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
-      <section className="relative overflow-hidden rounded-[24px] border border-[#dcebe3] bg-[#f3f9f6] p-6 sm:p-8">
-        <div className="absolute right-0 top-0 h-36 w-36 translate-x-10 -translate-y-10 rounded-full border-[28px] border-[#e5f2eb]" />
-        <div className="relative flex items-start gap-4">
-          <Avatar role="coach" state={reportLoading ? 'thinking' : 'idle'} className="h-20 w-20 shrink-0" />
+    <div ref={editor} hidden={!open} id={panelId} className="mt-4 scroll-mt-4 space-y-4 rounded-b-xl border-t-2 border-coach bg-[#f3f9f6] p-4 sm:p-5">
+      <p className="text-xs font-medium leading-5 text-coach">{typeLabels[analysis.type]}练习　／　练习标准 v{analysis.rubricVersion}</p>
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="min-w-0">
+          <h4 className={label}>原回答 <span className="font-normal text-muted">（不修改）</span></h4>
+          <blockquote className={`mt-2 rounded-lg border border-[#dcebe3] bg-white p-3 ${quote}`}>
+            {answer.trim() ? answer : <span className="text-muted">这一轮没有记录到原回答。</span>}
+          </blockquote>
+        </div>
+        <div className="min-w-0">
+          <label htmlFor={`${panelId}-answer`} className={label}>新回答</label>
+          <textarea ref={field} id={`${panelId}-answer`} rows={5} value={current} onChange={(event) => setDraft(event.target.value)}
+            className={`mt-2 block w-full rounded-lg border border-coach bg-white p-3 ${quote} placeholder:text-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coach`}
+            aria-describedby={`${panelId}-help`} placeholder="用你自己的话，再答一次同一个问题。" />
+        </div>
+      </div>
+      {analysis.status === 'unsupported-rubric' ? (
+        <p id={`${panelId}-help`} className={prose}>这条记录使用了当前版本无法读取的练习标准；不会换用其他标准作比较。</p>
+      ) : (
+        <div id={`${panelId}-help`}>
+          <p className="text-xs leading-5 text-muted">按同一练习标准读两份回答，只核对原文，不请求 AI。</p>
+          <ul className="mt-2 space-y-1 text-xs leading-5 text-ink">
+            {analysis.items.map((item) => <li key={item.id}><strong>{item.label}：</strong>{item.prompt}</li>)}
+          </ul>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className={primary} onClick={compare} disabled={!current.trim() || analysis.status === 'unsupported-rubric'}>对比这次回答</button>
+        {reviewed && reviewed !== current && <span className="text-xs text-muted">新稿已修改，重新对比后才会更新结果。</span>}
+      </div>
+      <div aria-live="polite">{comparison && analysis.status !== 'unsupported-rubric' && <Comparison comparison={comparison} />}</div>
+    </div>
+  )
+}
+
+function RoundLink({ target, children }) {
+  const jump = () => {
+    // The app routes on hash changes, so move within the report without changing the URL.
+    const round = document.getElementById(target)
+    round?.focus({ preventScroll: true })
+    round?.scrollIntoView({ block: 'start' })
+  }
+  return <button type="button" onClick={jump} className="text-xs font-medium text-accent underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">{children}</button>
+}
+
+function RequirementCoverage({ items, rounds, roundId }) {
+  if (!items.length) return null
+  return (
+    <section className={panel} aria-label="岗位要求覆盖">
+      <h2 className="text-lg font-semibold tracking-tight">岗位要求覆盖</h2>
+      <p className={`mt-1 ${prose}`}>记录哪些要求被问到、在哪一轮回答。不代表已达到岗位要求。</p>
+      <ol className="mt-4 divide-y divide-line border-y border-line">
+        {items.map((item) => {
+          const ids = [...new Set(list(item.roundNumbers).filter((n) => Number.isInteger(n) && rounds[n - 1]?.requirementId === item.id))]
+          const excerpt = text(item.answerExcerpt)
+          const evidence = excerpt.trim() && ids.some((n) => text(rounds[n - 1].a).includes(excerpt)) ? excerpt : ''
+          const status = ids.some((n) => text(rounds[n - 1].a).trim()) ? 'answered' : item.status === 'unasked' ? 'unasked' : 'unanswered'
+          return (
+            <li key={item.id} className="space-y-2 py-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <p className="min-w-0 break-words text-sm font-medium text-ink">{item.text}</p>
+                <span className="text-xs leading-6 text-muted">{coverageLabels[status]}</span>
+              </div>
+              {ids.length > 0 && <div className="flex flex-wrap gap-3">{ids.map((n) => (
+                <RoundLink key={n} target={roundId(n)}>查看第 {n} 轮回答</RoundLink>
+              ))}</div>}
+              {evidence && <blockquote className={`border-l-2 border-line pl-3 ${quote}`}>{evidence}</blockquote>}
+              {(item.source || item.excerpt) && <details className="text-xs leading-6 text-muted">
+                <summary className="cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">查看关联原文</summary>
+                {item.source && <p className="whitespace-pre-wrap break-words">岗位描述：{item.source}</p>}
+                {item.excerpt && <p className="whitespace-pre-wrap break-words">简历依据：{item.excerpt}</p>}
+              </details>}
+            </li>
+          )
+        })}
+      </ol>
+    </section>
+  )
+}
+
+const DIMENSIONS = [
+  ['technical', '专业能力'],
+  ['expression', '表达逻辑'],
+  ['resilience', '抗压韧性'],
+  ['quantification', '量化证据'],
+  ['structure', '结构条理'],
+]
+// 五维雷达：中心 (120,120)，满分半径 80，标签半径 104
+const radarPoints = (values, radius) => values.map((v, i) => {
+  const angle = -Math.PI / 2 + (i * 2 * Math.PI) / values.length
+  const r = (Math.max(0, Math.min(100, v)) / 100) * radius
+  return [120 + r * Math.cos(angle), 120 + r * Math.sin(angle)]
+})
+const toPoints = (pts) => pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ')
+
+function ScorePanel({ report }) {
+  const values = DIMENSIONS.map(([key]) => Math.round(Number(report.scores?.[key]) || 0))
+  const overall = Math.round(values.reduce((sum, v) => sum + v, 0) / values.length)
+  const overview = report.overview || {}
+  const chip = 'rounded-full border border-line bg-paper px-2.5 py-1'
+  return (
+    <section className={panel} aria-label="评分与能力画像">
+      <h2 className="text-lg font-semibold tracking-tight">评分与能力画像</h2>
+      <p className={`mt-1 ${prose}`}>五维评分由本轮问答证据与远程语义评估融合生成，仅供练习参考，不代表招聘结论。</p>
+      <div className="mt-4 grid items-center gap-6 md:grid-cols-[240px_minmax(0,1fr)]">
+        <svg viewBox="0 0 240 240" className="mx-auto w-full max-w-[240px]" role="img" aria-label={`五维能力雷达图：${DIMENSIONS.map(([key, name], i) => `${name}${values[i]}`).join('，')}`}>
+          {[20, 40, 60, 80, 100].map((ring) => (
+            <polygon key={ring} points={toPoints(radarPoints([ring, ring, ring, ring, ring], 80))} fill="none" stroke="#e4e6ee" strokeWidth="1" />
+          ))}
+          {radarPoints([100, 100, 100, 100, 100], 80).map((p, i) => (
+            <line key={i} x1="120" y1="120" x2={p[0]} y2={p[1]} stroke="#e4e6ee" strokeWidth="1" />
+          ))}
+          <polygon points={toPoints(radarPoints(values, 80))} fill="rgba(81,87,217,0.18)" stroke="#5157d9" strokeWidth="2" />
+          {radarPoints(values, 80).map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r="3" fill="#5157d9" />)}
+          {radarPoints([100, 100, 100, 100, 100], 104).map((p, i) => (
+            <text key={i} x={p[0]} y={p[1]} textAnchor="middle" dominantBaseline="middle" fontSize="11" fill="#6b7280">{DIMENSIONS[i][1]}</text>
+          ))}
+        </svg>
+        <div className="min-w-0">
+          <div className="flex items-baseline gap-2">
+            <span className="font-display text-3xl font-bold tabular-nums text-ink">{overall}</span>
+            <span className="text-xs text-muted">综合评分 / 100</span>
+          </div>
+          <ul className="mt-3 space-y-2">
+            {DIMENSIONS.map(([key, name], i) => (
+              <li key={key} className="flex items-center gap-3">
+                <span className="w-16 shrink-0 text-xs font-medium text-muted">{name}</span>
+                <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-[#eceef2]">
+                  <div className="h-full rounded-full bg-accent transition-[width] duration-700" style={{ width: `${values[i]}%` }} />
+                </div>
+                <span className="w-8 shrink-0 text-right text-xs font-semibold tabular-nums text-ink">{values[i]}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-medium text-muted">
+            <span className={chip}>轮数 {overview.rounds ?? '-'}</span>
+            <span className={chip}>平均回答质量 {overview.avgQuality ?? '-'}</span>
+            <span className={chip}>最终强度 {tierLabel(overview.finalTier ?? 2)}</span>
+            {(overview.semanticRounds ?? 0) > 0 && <span className={chip}>语义评估 {overview.semanticRounds} 轮</span>}
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function CoachNotes({ report, rounds, roundId }) {
+  const evidence = [
+    ['technical', '专业相关回应'], ['expression', '表达片段'], ['resilience', '追问片段'],
+  ].flatMap(([key, title]) => {
+    const item = report.evidence?.[key]
+    const round = rounds[item?.round - 1]
+    if (!round || (item.q && item.q !== round.q)) return []
+    const excerpt = verifiedAnswerQuote(text(round.a), text(item.a))
+    return excerpt ? [{ key, title, round: item.round, excerpt }] : []
+  })
+  const notes = [
+    ['可保留的做法', list(report.highlights)], ['教练的改进建议', list(report.improvements)],
+    ['后续练习建议', list(report.suggestions).map((item) => ({ text: item }))],
+  ].filter(([, items]) => items.length)
+  const star = report.star
+  return (
+    <section className={panel} aria-label="证据和教练提示">
+      <h2 className="text-lg font-semibold tracking-tight">证据与教练提示</h2>
+      <p className={`mt-1 ${prose}`}>能力与正确性未评估。以下引句能在原回答中查到，不代表内容已核实。</p>
+      {evidence.length > 0 && <ul className="mt-4 space-y-4">
+        {evidence.map((item) => <li key={item.key} className="min-w-0 border-l-2 border-line pl-3">
+          <p className="text-xs text-muted">{item.title} · <RoundLink target={roundId(item.round)}>第 {item.round} 轮</RoundLink></p>
+          <blockquote className={quote}>{item.excerpt}</blockquote>
+        </li>)}
+      </ul>}
+      {(notes.length > 0 || star) && <details className="mt-4 border-t border-line pt-4">
+        <summary className="cursor-pointer text-sm font-medium text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">展开教练的练习提示</summary>
+        <p className="mt-1 text-xs leading-6 text-muted">这是供你取舍的练习建议，不是能力或招聘结论。只补充你能确认的经历，不必凑字数或编造数据。</p>
+        <div className="mt-4 space-y-4">
+          {notes.map(([title, items]) => <div key={title}>
+            <h3 className={label}>{title}</h3>
+            <ul className="mt-1 list-disc space-y-1 pl-5">
+              {items.map((item, i) => <li key={i} className={prose}>{item?.round ? `第 ${item.round} 轮：` : ''}{text(item?.text)}</li>)}
+            </ul>
+          </div>)}
+          {star && rounds[star.round - 1] && <div>
+            <h3 className={label}>STAR 重组提示 · 第 {star.round} 轮</h3>
+            <dl className="mt-1 space-y-1">
+              {[['S', '情境'], ['T', '任务'], ['A', '行动'], ['R', '结果']].map(([key, title]) => text(star[key]) && (
+                <div key={key} className="flex gap-2"><dt className="mt-1.5 shrink-0 text-xs font-medium text-ink">{title}</dt><dd className={prose}>{star[key]}</dd></div>
+              ))}
+            </dl>
+          </div>}
+        </div>
+      </details>}
+    </section>
+  )
+}
+
+export default function ReportStage({
+  report, reportLoading, reportEnhancing, reportError, rounds: inputRounds, onReset, onRetry,
+  requirementCoverage, resumeSuggestions, onRecallSuggestion, onOpenHistory, historyMode = false,
+  redos, onSaveRedo,
+}) {
+  const rounds = list(inputRounds)
+  const [activeRound, setActiveRound] = useState(null)
+  const id = useId()
+  const roundId = (n) => `${id}-round-${n}`
+  const roundEntries = rounds.flatMap((round, index) => text(round?.q).trim() ? [{ round, number: index + 1 }] : [])
+  const answered = roundEntries.filter(({ round }) => text(round.a).trim())
+  const priority = answered.find(({ number }) => number === list(report?.improvements)[0]?.round) ?? answered[0]
+  const practice = priority && assessPracticeAnswer({ ...roundAnchor(priority.round, priority.number), answer: priority.round.a })
+  const editTarget = practice?.items.find((item) => item.status !== 'quoted')
+  const canShowReport = report && !reportLoading
+  const canPractice = canShowReport && roundEntries.length > 0
+  const suggestions = list(resumeSuggestions).filter((item) => item?.quote?.trim() && (
+    text(rounds[item.round - 1]?.a).includes(item.quote) || text(redos?.[item.round]?.answer).includes(item.quote)
+  ))
+  const practiceButton = (number, fromPriority = false) => (
+    <button type="button" className={fromPriority ? primary : secondary} aria-expanded={activeRound === number} aria-controls={`${roundId(number)}-practice`}
+      onClick={() => {
+        if (fromPriority && activeRound === number) {
+          document.getElementById(`${roundId(number)}-practice-answer`)?.focus()
+          return
+        }
+        setActiveRound(activeRound === number ? null : number)
+      }}>
+      <RotateCcw aria-hidden="true" size={14} /> {!fromPriority && activeRound === number ? '收起练习' : '同题再答'}
+    </button>
+  )
+
+  return (
+    <div className="space-y-5">
+      <section className="flex flex-wrap items-start justify-between gap-4 rounded-[20px] border border-[#dcebe3] bg-[#f3f9f6] p-5 sm:p-7">
+        <div className="flex min-w-0 items-start gap-3 sm:gap-4">
+          <Avatar role="coach" state={reportLoading ? 'thinking' : 'idle'} className="h-12 w-12 shrink-0 sm:h-16 sm:w-16" />
           <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl font-bold tracking-[-0.03em] text-[#1d5e47]">面试结束，接下来我们一起复盘。</h1>
-              <span className="rounded-full bg-white/80 px-2.5 py-1 text-[11px] font-medium text-coach">复盘教练agent</span>
-            </div>
-            <p className="mt-2 max-w-[660px] text-xs leading-6 text-[#5e7f70]">
-              {report?.overview
-                ? `本次共 ${report.overview.rounds} 轮有效回答 · 最终强度 ${tierLabel(report.overview.finalTier)} · 平均回答质量 ${report.overview.avgQuality}。评分与证据均来自真实对话。`
-                : '教练正在依据面试设置、简历摘要与问答记录整理复盘。'}
+            <h1 className="text-xl font-bold tracking-tight text-[#1d5e47] sm:text-2xl">{historyMode ? '回看面试复盘' : answered.length ? '完成本次面试练习' : '本次面试复盘'}</h1>
+            <p className="mt-2 text-sm leading-6 text-[#426854]">
+              {answered.length ? `记录了 ${answered.length} 轮回答。先挑一道题，只重练一个要点。` : '没有足够的问答证据，暂不评估能力。'}
             </p>
           </div>
         </div>
+        {onOpenHistory && <button type="button" className={secondary} onClick={onOpenHistory}><History aria-hidden="true" size={15} /> 练习历史</button>}
       </section>
 
-      {reportLoading && (
-        <section className="flex flex-col items-center justify-center rounded-[24px] border border-line bg-white px-6 py-16 text-center shadow-card">
-          <Loader2 size={26} className="animate-spin text-coach" />
-          <p className="mt-4 text-sm font-medium">教练正在整理证据与评分…</p>
-          <p className="mt-1.5 text-xs text-muted">逐轮核对回答，计算三维能力分并提取证据</p>
-        </section>
-      )}
+      {canShowReport && !report.insufficient && report.scores && <ScorePanel report={report} />}
 
-      {reportError && !reportLoading && (
-        <section className="flex flex-col items-center justify-center rounded-[24px] border border-line bg-white px-6 py-14 text-center shadow-card">
-          <AlertTriangle size={24} className="text-[#c18438]" />
-          <p className="mt-4 text-sm font-medium">{reportError}</p>
-          <button type="button" onClick={onRetry} className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-ink px-5 text-xs font-medium text-white hover:bg-[#303239]">
-            <RotateCcw size={14} /> 重新生成报告
-          </button>
-        </section>
-      )}
+      {(reportLoading || (reportEnhancing && !historyMode)) && <p role="status" className="flex items-center gap-2 rounded-xl border border-line bg-white p-4 text-sm text-muted">
+        <Loader2 aria-hidden="true" size={16} className="motion-safe:animate-spin" /> {reportLoading ? '正在整理问答记录…' : '教练提示更新中；同题对照仍只在本机运行。'}
+      </p>}
+      {reportError && !reportLoading && <section className={panel}>
+        <p role="alert" className="flex items-center gap-2 text-sm text-ink"><AlertTriangle aria-hidden="true" size={16} />{reportError}</p>
+        {onRetry && <button type="button" className={`mt-3 ${secondary}`} onClick={onRetry}>重新生成复盘</button>}
+      </section>}
+      {canShowReport && (report.insufficient || !answered.length) && <section className={panel}>
+        <h2 className="text-base font-semibold">能力未评估</h2>
+        <p className={`mt-1 ${prose}`}>没有记录到可复盘的完整问答。下次练习先完成一轮，就能回到原题做对照。</p>
+      </section>}
 
-      {report?.insufficient && !reportLoading && (
-        <section className="flex flex-col items-center justify-center rounded-[24px] border border-line bg-white px-6 py-14 text-center shadow-card">
-          <AlertTriangle size={24} className="text-[#c18438]" />
-          <p className="mt-4 text-sm font-medium">有效回答不足，暂时无法评分</p>
-          <p className="mt-1.5 max-w-[420px] text-xs leading-6 text-muted">本次面试还没有记录到有效回答。请至少完成一轮问答，教练才能给出有证据的复盘。</p>
-          <button type="button" onClick={onReset} className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-ink px-5 text-xs font-medium text-white hover:bg-[#303239]">
-            <RotateCcw size={14} /> 开始新练习
-          </button>
-        </section>
-      )}
+      {canPractice && priority && <section className={`${panel} flex flex-wrap items-start justify-between gap-4`}>
+        <div className="min-w-0">
+          <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight"><Target aria-hidden="true" size={18} className="text-coach" /> 优先练习：第 {priority.number} 轮</h2>
+          <p className={`mt-1 ${prose}`}>{editTarget ? `${editTarget.label}。${editTarget.prompt}` : '换一种说法，看看原有要点是否还在。'}</p>
+        </div>
+        {practiceButton(priority.number, true)}
+      </section>}
 
-      {report && !report.insufficient && !reportLoading && (
-        <>
-          {reportEnhancing && (
-            <div className="flex items-center gap-2.5 rounded-[16px] border border-[#e2e3f7] bg-[#f6f6fd] px-4 py-3 text-[12px] text-accent">
-              <Loader2 size={14} className="animate-spin" />
-              已先给出本地证据报告，远程模型正在增强评分与复盘，稍后自动更新…
-            </div>
-          )}
-          {verdict && (
-            <motion.section
-              initial={{ opacity: 0, scale: 0.98 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: 0.5 }}
-              className={cx(
-                'rounded-[24px] border p-6 sm:p-7',
-                verdict.hired ? 'border-[#cfe6da] bg-[#eef8f2]' : 'border-line bg-white shadow-card',
-              )}
-            >
-              <div className="flex items-start gap-4">
-                <span className={cx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full', verdict.hired ? 'bg-coach text-white' : 'bg-[#faf3e8] text-[#c18438]')}>
-                  {verdict.hired ? <CheckCircle2 size={22} /> : <Target size={20} />}
-                </span>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className={cx('text-lg font-semibold tracking-[-0.02em]', verdict.hired ? 'text-[#1d5e47]' : 'text-ink')}>{verdict.title}</h2>
-                    <span className={cx('rounded-full px-2.5 py-1 text-[11px] font-medium', verdict.hired ? 'bg-white/80 text-coach' : 'bg-paper text-muted')}>
-                      录用判定 · 综合 {verdict.overall} / 录用线 {verdict.line}
-                    </span>
-                  </div>
-                  <p className={cx('mt-2 max-w-[660px] text-xs leading-6', verdict.hired ? 'text-[#5e7f70]' : 'text-muted')}>{verdict.message}</p>
-                  <p className="mt-2 text-[11px] text-[#8a8e97]">练习判定，仅用于练习反馈，不代表真实招聘结论</p>
+      {canShowReport && <RequirementCoverage items={list(requirementCoverage)} rounds={rounds} roundId={roundId} />}
+
+      {canPractice && <section className={panel} aria-label="逐轮问答">
+        <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight"><FileText aria-hidden="true" size={17} className="text-coach" /> 逐轮问答</h2>
+        <ol className="mt-4 divide-y divide-line border-y border-line">
+          {roundEntries.map(({ round, number }) => (
+            <li key={number} id={roundId(number)} tabIndex={-1} className="scroll-mt-4 py-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1 basis-56">
+                  <p className="text-xs font-medium text-coach">第 {number} 轮{redos?.[number]?.answer ? ' · 已对照' : ''}</p>
+                  <h3 className="mt-1 break-words text-sm font-medium leading-6 text-ink">{round.q}</h3>
                 </div>
+                {practiceButton(number)}
               </div>
-            </motion.section>
-          )}
+              {activeRound !== number && <p className={`mt-2 ${quote}`}><span className="text-muted">原回答：</span>{text(round.a).trim() ? round.a : '未记录'}</p>}
+              <RoundPractice round={round} number={number} open={activeRound === number} saved={redos?.[number]} onSaveRedo={onSaveRedo} panelId={`${roundId(number)}-practice`} />
+            </li>
+          ))}
+        </ol>
+      </section>}
 
-          <section className="rounded-[24px] border border-line bg-white p-6 shadow-card sm:p-8">
-            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-              <div>
-                <span className="font-display text-[11px] font-semibold uppercase tracking-[0.16em] text-accent">Performance Review</span>
-                <h2 className="mt-2 text-xl font-bold tracking-[-0.03em]">本次能力画像</h2>
-              </div>
-              <div className="text-xs text-muted">
-                {settings.companyMode === 'company' ? `${settings.company} · ${settings.role}` : '通用面试'} · {report.overview.rounds} 轮有效回答
-              </div>
+      {canShowReport && suggestions.length > 0 && onRecallSuggestion && <section className={panel}>
+        <h2 className="text-lg font-semibold tracking-tight">可回看的简历素材</h2>
+        <p className={`mt-1 ${prose}`}>只带回这段原话作为候选素材。核对事实后，再决定是否写到简历里。</p>
+        <ul className="mt-4 space-y-4">
+          {suggestions.map((item) => <li key={item.id} className="flex flex-wrap items-start justify-between gap-3 border-t border-line pt-3">
+            <div className="min-w-0 flex-1 basis-56">
+              <p className={label}>第 {item.round} 轮{item.label ? ` · ${item.label}` : ''}</p>
+              <blockquote className={quote}>{item.quote}</blockquote>
             </div>
+            <button type="button" className={secondary} onClick={() => onRecallSuggestion(item)}><ArrowDownRight aria-hidden="true" size={15} /> 核对并带回简历</button>
+          </li>)}
+        </ul>
+      </section>}
 
-            <div className="mt-7 grid items-center gap-8 lg:grid-cols-[1fr_1.05fr]">
-              <div className="rounded-[18px] border border-line bg-[#fafafb] py-3">
-                <RadarChart data={radarData} />
-              </div>
-              <div className="space-y-6">
-                {SCORE_META.map((meta, index) => {
-                  const value = report.scores[meta.key]
-                  const evidence = report.evidence[meta.key]
-                  return (
-                    <div key={meta.key}>
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className={cx('h-2 w-2 rounded-full', meta.dot)} />
-                          <span className="text-sm font-medium">{meta.label}</span>
-                        </div>
-                        <span className="font-display text-2xl font-semibold tracking-[-0.04em] tabular-nums">{value}<span className="ml-1 text-xs font-normal text-muted">/ 100</span></span>
-                      </div>
-                      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-paper">
-                        <motion.div
-                          initial={{ width: 0 }}
-                          animate={{ width: `${value}%` }}
-                          transition={{ duration: 0.8, delay: index * 0.12 }}
-                          className={cx('h-full rounded-full', meta.bar)}
-                        />
-                      </div>
-                      {evidence && (
-                        <div className="mt-2 rounded-lg bg-paper px-3 py-2">
-                          <p className="text-[12px] leading-5 text-muted">{evidence.note}</p>
-                          <p className="mt-1 text-[12px] leading-5 text-[#555962]">证据 · 第 {evidence.round} 轮：“{evidence.a}”</p>
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-            <p className="mt-5 text-right text-[11px] text-[#8a8e97]">
-              {report.overview.semanticRounds > 0
-                ? '评分由本地证据引擎与远程模型语义评估融合计算，仅用于练习反馈'
-                : '评分由本地证据引擎计算，仅用于练习反馈'}
-            </p>
-          </section>
-
-          <section className="rounded-[24px] border border-line bg-white p-6 shadow-card sm:p-8">
-            <div className="flex items-center gap-2">
-              <FileText size={17} className="text-accent" />
-              <h2 className="text-base font-semibold tracking-[-0.02em]">逐轮问答证据</h2>
-            </div>
-            <div className="mt-5 space-y-4">
-              {rounds.map((round, index) => (
-                <div key={index} className="rounded-[16px] border border-line bg-[#fafafb] p-4">
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium">
-                    <span className="rounded-full bg-ink px-2 py-0.5 text-white">第 {index + 1} 轮</span>
-                    <span className="rounded-full bg-white px-2 py-0.5 text-muted ring-1 ring-line">强度 · {tierLabel(round.tier)}</span>
-                    <span className="rounded-full bg-white px-2 py-0.5 text-muted ring-1 ring-line">质量 · {report.overview.roundScores?.[index] ?? round.quality.score}</span>
-                  </div>
-                  <p className="mt-3 text-xs font-medium leading-6 text-ink">问：{round.q}</p>
-                  <p className="mt-1.5 text-xs leading-6 text-muted">答：{round.a}</p>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="grid gap-5 lg:grid-cols-2">
-            <div className="rounded-[20px] border border-line bg-white p-6 shadow-card">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 size={17} className="text-coach" />
-                <h3 className="text-sm font-semibold">表现亮点</h3>
-              </div>
-              <ul className="mt-4 space-y-3">
-                {report.highlights.map((item, index) => (
-                  <li key={index} className="flex items-start gap-2.5 text-xs leading-6 text-ink">
-                    <span className="mt-0.5 shrink-0 rounded bg-[#eef8f2] px-1.5 py-0.5 text-[10px] font-medium text-coach">第 {item.round} 轮</span>
-                    {item.text}
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div className="rounded-[20px] border border-line bg-white p-6 shadow-card">
-              <div className="flex items-center gap-2">
-                <Target size={17} className="text-[#c18438]" />
-                <h3 className="text-sm font-semibold">优先改进点</h3>
-              </div>
-              <ul className="mt-4 space-y-3">
-                {report.improvements.map((item, index) => (
-                  <li key={index} className="flex items-start gap-2.5 text-xs leading-6 text-ink">
-                    <span className="mt-0.5 shrink-0 rounded bg-[#faf3e8] px-1.5 py-0.5 text-[10px] font-medium text-[#c18438]">第 {item.round} 轮</span>
-                    {item.text}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </section>
-
-          <section className="rounded-[24px] border border-line bg-white p-6 shadow-card sm:p-8">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <span className="font-display text-[11px] font-semibold uppercase tracking-[0.16em] text-accent">Answer Refinement</span>
-                <h2 className="mt-2 text-xl font-bold tracking-[-0.03em]">用 STAR，让回答更有力量</h2>
-                <p className="mt-2 text-xs leading-6 text-muted">基于第 {report.star.round} 轮问答重组：“{report.star.question}”</p>
-              </div>
-              <span className="hidden rounded-lg bg-paper px-3 py-2 text-[11px] text-muted sm:block">优化话术</span>
-            </div>
-
-            <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              {[
-                { key: 'S', title: '情境', text: report.star.S },
-                { key: 'T', title: '任务', text: report.star.T },
-                { key: 'A', title: '行动', text: report.star.A },
-                { key: 'R', title: '结果', text: report.star.R },
-              ].map((item, index) => (
-                <motion.div
-                  key={item.key}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: index * 0.08 }}
-                  className="rounded-[16px] border border-line bg-[#fafafb] p-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-display text-2xl font-semibold tracking-[-0.04em] tabular-nums text-accent">{item.key}</span>
-                    <span className="text-xs font-medium text-muted">{item.title}</span>
-                  </div>
-                  <p className="mt-4 text-xs leading-6 text-[#555962]">{item.text}</p>
-                </motion.div>
-              ))}
-            </div>
-          </section>
-
-          <section className="rounded-[20px] border border-line bg-white p-6 shadow-card">
-            <div className="flex items-center gap-2">
-              <Sparkles size={16} className="text-accent" />
-              <h3 className="text-sm font-semibold">下一步练习建议</h3>
-            </div>
-            <ul className="mt-4 space-y-2.5">
-              {report.suggestions.map((item, index) => (
-                <li key={index} className="flex items-start gap-2.5 text-xs leading-6 text-muted">
-                  <ChevronRight size={14} className="mt-1 shrink-0 text-accent" /> {item}
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <section className="flex flex-col items-center justify-between gap-4 rounded-[20px] border border-line bg-white px-6 py-5 shadow-card sm:flex-row">
-            <div>
-              <h3 className="text-sm font-semibold">准备好进入下一轮了吗？</h3>
-              <p className="mt-1 text-xs text-muted">尝试用 STAR 结构回答同一个问题，或切换更高难度对比表达差异。</p>
-            </div>
-            <button type="button" onClick={onReset} className="inline-flex h-10 items-center gap-2 rounded-xl bg-ink px-5 text-xs font-medium text-white hover:bg-[#303239]">
-              <RotateCcw size={14} /> 开始新练习
-            </button>
-          </section>
-        </>
-      )}
-    </motion.div>
+      {canShowReport && !report.insufficient && <CoachNotes report={report} rounds={rounds} roundId={roundId} />}
+      {canShowReport && !historyMode && onReset && <div className="flex justify-end">
+        <button type="button" className={secondary} onClick={onReset}>开始新练习</button>
+      </div>}
+    </div>
   )
 }

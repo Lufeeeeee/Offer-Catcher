@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import templates from '../src/templates/index.json' with { type: 'json' }
 import { associateSlots } from '../src/lib/slotAssociate.js'
-import { planFill } from '../src/lib/fillPlan.js'
+import { fillIntentParts, planFill } from '../src/lib/fillPlan.js'
 import { buildSections } from '../src/lib/resumeOptimize.js'
 
 const INFO = {
@@ -80,4 +80,33 @@ test('单页44：基本信息保留学校专业学历，技能与工作经历标
   assert.ok(selfSlot, '自评使用独立空余正文框')
   assert.notEqual(selfSlot, workSlot, '自评不与工作挤在同一正文框')
   assert.match(plan.inject.get(selfSlot).map((p) => p.text).join(''), /自我评价|求职意向/)
+})
+
+test('单页44：源内容模式复用隐藏的个人信息槽，不覆盖已填字段', () => {
+  const template = templates.find(({ id }) => id === '单页44')
+  const source = buildSections({ ...INFO, sourceFaithful: true })
+  const assoc = associateSlots(template.slots)
+  const plan = planFill(assoc, source)
+  const entry = [...plan.list].find(([, value]) => value === `求职意向：${source.intent}`)
+  assert.ok(entry)
+  assert.match(entry[0].text, /籍\s*贯|地\s*址/)
+  assert.equal(plan.hide.has(entry[0]), false)
+  assert.equal(plan.intentFallback, '')
+  assert.ok([...plan.list.values()].some((value) => value.startsWith('毕业院校：')))
+})
+
+test('无可用空框时才补独立的意向行，空意向不补', () => {
+  const slots = [{ kind: 'name', text: '王冰冰' }]
+  assert.equal(planFill(associateSlots(slots), sec).intentFallback, `求职意向：${sec.intent}`)
+  assert.equal(planFill(associateSlots(slots), { ...sec, intent: '' }).intentFallback, '')
+  assert.equal(planFill(associateSlots([...slots, { kind: 'intent', text: '求职意向：开发' }]), sec).intentFallback, '')
+})
+
+test('独立岗位值和同行意向保持模板结构，匹配文字不当作姓名', () => {
+  assert.deepEqual(fillIntentParts(['王冰冰', '求职意向', '原始岗位'], sec), [sec.name, '求职意向', sec.intent])
+  assert.deepEqual(fillIntentParts(['求职意向：原始岗位'], sec), [`求职意向：${sec.intent}`])
+  assert.deepEqual(fillIntentParts(['求职意向'], sec), [`求职意向：${sec.intent}`])
+  const assoc = associateSlots(templates.find(({ id }) => id === '单页69').slots)
+  assert.equal(assoc.find(({ text }) => text === '求职意向').kind, 'title')
+  assert.match(assoc.find(({ fill }) => fill === 'intent').text, /UI设计师/)
 })

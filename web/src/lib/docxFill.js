@@ -4,7 +4,7 @@ import { readZip, writeZip } from './zip.js'
 import { parseXml, serializeXml, els, el, deepEl, deepEls, textOf } from '../../scripts/xmlmini.mjs'
 import { associateSlots } from './slotAssociate.js'
 import { buildSections } from './resumeOptimize.js'
-import { planFill, scrubText, identityText, needPx } from './fillPlan.js'
+import { planFill, scrubText, identityText, needPx, fillIntentParts } from './fillPlan.js'
 
 const norm = (s) => String(s || '').replace(/\s+/g, '').trim()
 const clone = (n) => JSON.parse(JSON.stringify(n))
@@ -403,23 +403,14 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
     } else if (s.kind === 'title') {
       if (s.fill === 'intent') applyText(r, sec.intent || '未提及')
     } else if (s.kind === 'intent') {
-      // 容器内可能含姓名段（大字号短姓名）+ 意向段
-      const intentVal = sec.intent || '未提及'
-      const fillIntentNode = (tx) => {
-        const ps = els(tx, 'w:p')
-        for (const p of ps) {
-          const t = directText(p)
-          if (/^[一-鿿]{2,4}$/.test(norm(t))) { setParaText(p, sec.name); continue }
-          if (/(求职意向|求职目标|应聘岗位|目标岗位|意向岗位)/.test(t)) {
-            setParaText(p, t.replace(/(求职意向|求职目标|应聘岗位|目标岗位|意向岗位)[:：]?\s*.*$/, '$1：' + intentVal))
-          }
-        }
+      const fillIntentNode = (paragraphs) => {
+        const current = paragraphs.map(directText)
+        const next = fillIntentParts(current, sec)
+        paragraphs.forEach((p, i) => { if (next[i] !== current[i]) setParaText(p, next[i]) })
+        return next.some((text, i) => text !== current[i])
       }
-      if (r.para) {
-        const t = directText(r.para)
-        if (t) setParaText(r.para, t.replace(/(求职意向|求职目标|应聘岗位|目标岗位|意向岗位)[:：]?\s*.*$/, '$1：' + intentVal))
-      }
-      for (const tx of r.txbxs) fillIntentNode(tx)
+      if (r.para && fillIntentNode([r.para])) filled.add(r.para)
+      for (const tx of r.txbxs) if (fillIntentNode(els(tx, 'w:p'))) filled.add(tx)
     } else if (s.kind === 'contact') {
       if (plan.hide.has(s)) { applyHide(r); continue }
       const dk = s['data-kind'] || ''
@@ -465,9 +456,10 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
     if (isFilledTextBox(tb)) tb.attrs.style = (tb.attrs.style || '') + ';mso-fit-shape-to-text:t'
   }
 
-  // 全局 scrub 残留样张 token（先逐 w:t，再段落级合并清洗跨 run 拆分的电话/邮箱/姓名）
+  // 清理样张时，不把用户正文里类似号码/邮件的原话当作样张残留。
+  const sourceTexts = info.sourceFaithful === true ? new Set([...plan.inject.values()].flatMap((paras) => paras.map(({ text }) => text)).concat([...plan.list.values()])) : null
   for (const t of deepEls(root, 'w:t')) {
-    if (t.children[0]?.type === 'text') {
+    if (t.children[0]?.type === 'text' && !sourceTexts?.has(t.children[0].value)) {
       const v = scrubText(t.children[0].value, sec)
       t.children[0].value = v
     }
@@ -481,7 +473,7 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
   }
   for (const p of deepEls(root, 'w:p')) {
     const ts = directTextNodes(p)
-    if (ts.length < 2) continue
+    if (ts.length < 2 || ts.some((t) => sourceTexts?.has(t.children[0]?.value))) continue
     const joined = ts.map((t) => (t.children[0]?.type === 'text' ? t.children[0].value : '')).join('')
     if (!RESIDUE.test(joined)) continue
     const scrubbed = scrubText(joined, sec)
@@ -493,6 +485,8 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
   for (const tp of deepEls(root, 'v:textpath')) {
     if (tp.attrs.string) tp.attrs.string = scrubText(tp.attrs.string, sec)
   }
+  if (plan.intentFallback) body.children.unshift(makePara(null, null, plan.intentFallback, false, 22))
+
   // 姓名兜底：纯图片姓名模板（无任何文本姓名）→ 顶部注入姓名段，确保姓名落位
   const allText = deepEls(root, 'w:t').map((n) => textOf(n)).join('') + deepEls(root, 'v:textpath').map((n) => n.attrs.string || '').join('')
   if (sec.name && !allText.includes(sec.name)) {
@@ -561,13 +555,12 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
     if (th) { th.attrs['w:val'] = '20'; th.attrs['w:hRule'] = 'exact' }
   }
 
-  // 照片替换为用户头像或占位 PNG
+  // Keep the slot geometry but never export a sample person's portrait.
   const newEntries = []
-  let png = placeholderBytes
-  if (!png) {
-    const pr = await fetchAsset('/templates/docx/_placeholder.png')
-    png = new Uint8Array(await pr.arrayBuffer())
-  }
+  const png = placeholderBytes || Uint8Array.from(
+    atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII='),
+    (char) => char.charCodeAt(0),
+  )
   const photoSet = await resolvePhotoPaths(zip, template.photos || [])
   let ctXml = null
   if (photoSet.size) {

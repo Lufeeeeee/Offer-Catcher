@@ -126,8 +126,30 @@ export function buildSelfEval(info, skillTokens) {
   return [text]
 }
 
-// 主入口：返回结构化分区内容，供 templateFill / docxFill / buildResumeText 共用
+// 可编辑简历保留用户填写的内容：不扩写成果、自评、职责或技能。
+function buildSourceSections(info) {
+  const lines = (text) => String(text ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  const entries = (raw) => splitBlocks(raw).map(({ title, detail }) => ({ title, bullets: lines(detail) }))
+  const selfEval = lines(info.selfEval)
+  return {
+    name: String(info.name ?? '').trim() || '候选人',
+    intent: String(info.intent ?? '').trim(),
+    education: lines(info.education),
+    skills: lines(info.skills),
+    skillItems: String(info.skills ?? '').split(/[、,，;；|\n]/).map((item) => item.trim()).filter(Boolean),
+    projects: entries(info.projectsRaw),
+    work: entries(info.workRaw),
+    selfEval,
+    selfEvalBrief: selfEval,
+    awards: [],
+    hobbies: [],
+    contact: { phone: clean(info.phone), email: clean(info.email) },
+  }
+}
+
+// 主入口：返回结构化分区内容，供 templateFill / docxFill 共用
 export function buildSections(info) {
+  if (info.sourceFaithful === true) return buildSourceSections(info)
   const name = clean(info.name) || '候选人'
   const intent = normalizeIntent(info.intent)
   const education = normalizeEducation(info.education)

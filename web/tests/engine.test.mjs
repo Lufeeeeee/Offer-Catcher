@@ -11,13 +11,15 @@ import {
   detectTopics,
   firstQuestion,
   followUp,
-  hireVerdict,
   interviewerReaction,
   interviewPlanNote,
+  isGeneralQuestion,
   isJuniorEducation,
   isNonTechRole,
   nextSatisfaction,
   rankSkillsForRole,
+  resolveRole,
+  roleKind,
   roundWeight,
   satisfactionDelta,
   scoreSession,
@@ -241,10 +243,10 @@ test('无项目简历：首问与面试计划围绕目标岗位，不强行要�
   assert.ok(note.includes('不要强行要求') && note.includes('前端开发工程师'), `计划应引导岗位提问：${note}`)
   // 通用模式岗位输入优先于简历求职意向
   assert.ok(firstQuestion(noProject, { ...general, role: '供应链算法工程师' }, 2).includes('供应链算法工程师'))
-  // 有项目时仍走项目深挖
+  // 有项目时开场仍为自我介绍，第 2 问起进入项目深挖
   const withProject = { ...noProject, projects: [{ name: '订单系统', detail: '限流' }] }
-  assert.ok(firstQuestion(withProject, general, 2).includes('订单系统'))
-  assert.ok(interviewPlanNote(0, withProject, general).includes('订单系统'))
+  assert.ok(firstQuestion(withProject, general, 2).includes('自我介绍'))
+  assert.ok(interviewPlanNote(1, withProject, general).includes('订单系统'))
 })
 
 test('岗位相关技能优先：文员问办公软件而非 Python，技术岗问编程技能', () => {
@@ -256,31 +258,22 @@ test('岗位相关技能优先：文员问办公软件而非 Python，技术岗�
   const clerk = { name: '候选人', education: '未提及', skills: ['Python', '办公软件'], projects: [], work: [], targetRole: '文员' }
   const general = { companyMode: 'general', company: '', role: '', difficulty: 'medium' }
   const q = firstQuestion(clerk, general, 2)
-  assert.ok(q.includes('办公软件'), `文员首问应聚焦办公软件：${q}`)
-  assert.ok(!q.includes('Python'), `文员首问不应以 Python 为重点：${q}`)
+  assert.ok(q.includes('自我介绍') && q.includes('文员'), `文员开场应为问候+自我介绍并点明岗位：${q}`)
+  assert.ok(!q.includes('Python'), `文员开场不应以 Python 为重点：${q}`)
 })
 
-test('录用判定：综合分达线祝贺入职，差一分显示差距', () => {
-  const at = hireVerdict({ technical: 70, expression: 70, resilience: 70 }, '文员')
-  assert.equal(at.hired, true)
-  assert.equal(at.overall, 70)
-  assert.equal(at.gap, 0)
-  assert.ok(at.title.includes('恭喜你成功入职') && at.title.includes('文员'), `达线标题应祝贺入职：${at.title}`)
-  const below = hireVerdict({ technical: 68, expression: 70, resilience: 70 }, '文员')
-  assert.equal(below.hired, false)
-  assert.equal(below.overall, 69)
-  assert.equal(below.gap, 1)
-  assert.ok(below.title.includes('还差 1 分'), `未达线标题应显示差距：${below.title}`)
-  assert.ok(!below.title.includes('恭喜'), '未达线不应祝贺')
+test('五维评分：量化证据与结构条理维度存在、有界且随回答信号变化', () => {
+  const report = scoreSession(makeRounds([GOOD_TECH, NEUTRAL_SHORT]), settings, 2, summary)
+  for (const key of ['technical', 'expression', 'resilience', 'quantification', 'structure']) {
+    assert.ok(Number.isFinite(report.scores[key]) && report.scores[key] >= 0 && report.scores[key] <= 100, `${key}=${report.scores[key]}`)
+  }
+  const weak = scoreSession(makeRounds([NEUTRAL_SHORT, NEUTRAL_SHORT]), settings, 2, summary)
+  assert.ok(report.scores.quantification > weak.scores.quantification, '有量化回答的量化维应更高')
+  assert.ok(report.scores.structure > weak.scores.structure, '有结构回答的结构维应更高')
 })
 
-test('录用判定：无岗位回退目标岗位；高质量回答达线、敷衍回答不达线', () => {
-  const fallback = hireVerdict({ technical: 80, expression: 80, resilience: 80 })
-  assert.ok(fallback.title.includes('目标岗位'), `无岗位应回退：${fallback.title}`)
-  const strong = scoreSession(makeRounds(Array(4).fill(GOOD_TECH), 3), settings, 3, summary)
-  assert.equal(hireVerdict(strong.scores, '前端开发工程师').hired, true, `高质量回答综合分应达线：${JSON.stringify(strong.scores)}`)
-  const weak = scoreSession(makeRounds(Array(5).fill('不知道')), settings, 2, summary)
-  assert.equal(hireVerdict(weak.scores).hired, false, '敷衍回答不应达线')
+test('空会话不给出分数或录用结论', () => {
+  assert.deepEqual(scoreSession([], settings, 2, summary), { insufficient: true })
 })
 
 test('简洁但切题保底：一句话正确答案不再被压到谷底，满意度与报告维度公平', () => {
@@ -295,47 +288,51 @@ test('简洁但切题保底：一句话正确答案不再被压到谷底，满�
 
 test('满意度：高质量回答加分，敷衍与堆砌扣分，中间档按分数分级', () => {
   assert.equal(SATISFACTION_START, 50)
-  assert.equal(satisfactionDelta(answerQuality(GOOD_TECH)), 15)
+  assert.equal(satisfactionDelta(answerQuality(GOOD_TECH)), 8)
   assert.equal(satisfactionDelta(answerQuality('不知道')), -15)
   assert.equal(satisfactionDelta(answerQuality(STUFFING)), -8)
-  assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 85 }), 15)
-  assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 70 }), 8)
+  assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 85 }), 8)
+  assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 70 }), 5)
   assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 60 }), 2)
   assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 45 }), -4)
   assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 30 }), -8)
 })
 
-test('满意度钳制在 0–100，连续 4 轮高质量回答从 50 涨到 100', () => {
+test('满意度钳制在 0–100，节奏放缓：连续 7 轮高质量回答才从 50 涨到 100', () => {
   const good = answerQuality(GOOD_TECH)
   assert.equal(nextSatisfaction(95, good), 100)
   assert.equal(nextSatisfaction(100, good), 100)
   assert.equal(nextSatisfaction(5, answerQuality('不知道')), 0)
   assert.equal(nextSatisfaction(0, answerQuality('不知道')), 0)
   let sat = SATISFACTION_START
-  for (let i = 0; i < 4; i += 1) sat = nextSatisfaction(sat, good)
+  for (let i = 0; i < 2; i += 1) sat = nextSatisfaction(sat, good)
+  assert.ok(sat <= 70, `两轮高质量不应爆满：${sat}`)
+  for (let i = 0; i < 5; i += 1) sat = nextSatisfaction(sat, good)
   assert.equal(sat, 100)
 })
 
 test('满意度小白档更宽松：认真短答不扣分，敷衍/堆砌轻扣，高质量加分更多', () => {
   const short = answerQuality(NEUTRAL_SHORT)
-  assert.equal(satisfactionDelta(short, 1), 4)
+  assert.equal(satisfactionDelta(short, 1), 1)
   assert.equal(satisfactionDelta(short, 2), -8)
   assert.equal(satisfactionDelta(answerQuality('不知道'), 1), -3)
   assert.equal(satisfactionDelta(answerQuality(STUFFING), 1), -2)
-  assert.equal(satisfactionDelta(answerQuality(GOOD_TECH), 1), 25)
-  assert.equal(nextSatisfaction(50, short, 1), 54)
+  assert.equal(satisfactionDelta(answerQuality(GOOD_TECH), 1), 10)
+  assert.equal(nextSatisfaction(50, short, 1), 51)
   assert.equal(nextSatisfaction(95, answerQuality(GOOD_TECH), 1), 100)
 })
 
-test('小白档更易通过：良好回答 3 轮、简短切题回答 5 轮内即可从 50 到 100', () => {
+test('小白档鼓励但放缓：良好回答 8 轮、简短切题 13 轮内从 50 到 100，两轮不满', () => {
   const good = { evasive: false, stuffing: false, score: 70 }
   const brief = { evasive: false, stuffing: false, score: 55 }
   let satGood = SATISFACTION_START
-  for (let i = 0; i < 3; i += 1) satGood = nextSatisfaction(satGood, good, 1)
-  assert.equal(satGood, 100, `良好 3 轮应满：${satGood}`)
+  for (let i = 0; i < 2; i += 1) satGood = nextSatisfaction(satGood, good, 1)
+  assert.ok(satGood <= 70, `小白档两轮不应爆满：${satGood}`)
+  for (let i = 0; i < 6; i += 1) satGood = nextSatisfaction(satGood, good, 1)
+  assert.equal(satGood, 100, `良好 8 轮应满：${satGood}`)
   let satBrief = SATISFACTION_START
-  for (let i = 0; i < 5; i += 1) satBrief = nextSatisfaction(satBrief, brief, 1)
-  assert.equal(satBrief, 100, `简短切题 5 轮内应满：${satBrief}`)
+  for (let i = 0; i < 13; i += 1) satBrief = nextSatisfaction(satBrief, brief, 1)
+  assert.equal(satBrief, 100, `简短切题 13 轮内应满：${satBrief}`)
 })
 
 test('自动演示脚本：固定问答一一对应、首答先问候，四条回答本地质量均 ≥72，连续作答满意度从 50 涨到 100', () => {
@@ -343,12 +340,13 @@ test('自动演示脚本：固定问答一一对应、首答先问候，四条�
   assert.equal(DEMO_QUESTIONS.length, DEMO_ANSWERS.length)
   assert.ok(DEMO_ANSWERS[0].startsWith('面试官好'))
   let sat = SATISFACTION_START
-  for (const answer of DEMO_ANSWERS) {
-    const q = answerQuality(answer, '软件开发')
-    assert.ok(q.score >= 72, `演示回答得分 ${q.score} 应 ≥ 72：${answer.slice(0, 24)}…`)
+  // 演示沿用鼓励档（tier 1）节奏：6 轮内可满并触发自动录用庆祝
+  for (let i = 0; i < 6; i += 1) {
+    const q = answerQuality(DEMO_ANSWERS[i % DEMO_ANSWERS.length], '软件开发')
+    assert.ok(q.score >= 72, `演示回答得分 ${q.score} 应 ≥ 72：${DEMO_ANSWERS[i % DEMO_ANSWERS.length].slice(0, 24)}…`)
     assert.equal(q.evasive, false)
     assert.equal(q.stuffing, false)
-    sat = nextSatisfaction(sat, q)
+    sat = nextSatisfaction(sat, q, 1)
   }
   assert.equal(sat, 100)
 })
@@ -465,6 +463,77 @@ test('地狱档开场声明毒舌人格，小白档保持温和开场', () => {
   assert.ok(!novice.includes('对不起，下一位'))
 })
 
+test('真实面试官开场：首问问候+自我介绍，第二问进入简历经历，无经历聊岗位', () => {
+  for (const t of [1, 2, 3, 4]) {
+    const q = firstQuestion(summary, settings, t)
+    assert.ok(q.includes('自我介绍'), `档位 ${t} 开场应请自我介绍：${q}`)
+    assert.ok(!q.includes('高并发订单系统'), `开场不应直接追问项目：${q}`)
+  }
+  const intro = '面试官好，我叫林然，本科在读，做过两个项目，也有一段实习经历。'
+  const asked = new Set([firstQuestion(summary, settings, 2)])
+  const quality = answerQuality(intro, '前端开发工程师', [...asked][0])
+  const next = followUp({ summary, settings, tier: 2, answer: intro, quality, asked })
+  assert.ok(next.text.includes('高并发订单系统'), `第二问应进入首段经历：${next.text}`)
+  const noExp = { ...summary, projects: [], work: [] }
+  const asked2 = new Set([firstQuestion(noExp, settings, 2)])
+  const q2 = answerQuality(intro, '前端开发工程师', [...asked2][0])
+  const next2 = followUp({ summary: noExp, settings, tier: 2, answer: intro, quality: q2, asked: asked2 })
+  assert.ok(next2.text.includes('岗位'), `无经历简历第二问应聊岗位理解：${next2.text}`)
+})
+
+test('出题配比：技术岗穿插通用高频题，非技术岗通用题落地且无工程向追问', () => {
+  const run = (sum, set, answer) => {
+    const asked = new Set()
+    const questions = []
+    const first = firstQuestion(sum, set, 2)
+    asked.add(first)
+    questions.push(first)
+    for (let i = 0; i < 12; i += 1) {
+      const quality = answerQuality(answer, resolveRole(sum, set))
+      const next = followUp({ summary: sum, settings: set, tier: 2, answer, quality, asked })
+      if (next.topic === 'closing') break
+      assert.ok(!asked.has(next.text), `重复提问：${next.text}`)
+      asked.add(next.text)
+      questions.push(next.text)
+    }
+    return questions
+  }
+  const techQuestions = run(summary, settings, NEUTRAL_SHORT)
+  const techHr = techQuestions.filter((t) => isGeneralQuestion(t)).length
+  assert.ok(techHr >= 2, `技术岗应穿插 ≥2 个通用高频题，实际 ${techHr}`)
+
+  const clerkSummary = { name: '候选人', education: '技工学校', skills: ['办公软件', 'Python'], projects: [], work: ['某公司 · 行政实习，负责文档整理与会务'], targetRole: '行政助理' }
+  const clerkSettings = { companyMode: 'general', company: '', role: '行政助理', difficulty: 'medium' }
+  const clerkQuestions = run(clerkSummary, clerkSettings, '我主要是负责文档整理和同事沟通协作。')
+  const clerkHr = clerkQuestions.filter((t) => isGeneralQuestion(t)).length
+  assert.ok(clerkHr >= 2, `非技术岗通用题应 ≥2，实际 ${clerkHr}`)
+  assert.ok(!clerkQuestions.some((t) => /底层原理|高并发|脏数据|限流|缓存|分布式/.test(t)), `非技术岗不应出现工程向追问：${clerkQuestions.join(' | ')}`)
+})
+
+test('通用问题评分：真诚行为回答不再被技术指标压分，敷衍仍压分', () => {
+  const question = '你觉得自己最大的优点是什么？能举一个具体的例子说明吗？'
+  const answer = '我的优点是责任心强。有一次比赛前设备出问题，我主动留下来排查到晚上，最后顺利参赛拿了奖。'
+  const withQ = answerQuality(answer, '前端开发工程师', question)
+  const withoutQ = answerQuality(answer, '前端开发工程师')
+  assert.ok(withQ.score >= 55, `通用问题回答得分 ${withQ.score} 应 ≥55`)
+  assert.ok(withQ.score > withoutQ.score, `按问题类型评分 ${withQ.score} 应高于纯技术度量 ${withoutQ.score}`)
+  assert.equal(withQ.evasive, false)
+  assert.ok(answerQuality('不知道', '前端开发工程师', question).score <= 8, '敷衍回答仍应压分')
+  assert.ok(satisfactionDelta(withQ, 1) > 0, '小白档认真回答通用题应加分')
+})
+
+test('未收录岗位归为通用：主题库与出题配比不再默认纯技术', () => {
+  assert.equal(roleKind('管培生'), 'general')
+  assert.equal(roleKind('前端开发工程师'), 'tech')
+  assert.equal(roleKind('文员'), 'nontech')
+  assert.equal(roleKind(''), 'general')
+  assert.ok(detectTopics('我负责协调团队沟通，按计划推进任务', '管培生').length >= 2, '通用岗位行为回答应命中通用主题')
+  const note = interviewPlanNote(3, summary, { ...settings, role: '产品经理' })
+  assert.ok(note.includes('出题配比') && note.includes('禁止追问编程'), `非技术岗计划应禁止技术追问：${note}`)
+  const techNote = interviewPlanNote(3, summary, settings)
+  assert.ok(techNote.includes('不超过总问题数的一半'), `技术岗计划应限定技术题比例：${techNote}`)
+})
+
 test('问候刷分漏洞修复：你好等非回答判敷衍，各档扣分；含实质内容的问候开头不受影响', () => {
   for (const t of ['你好', '您好', 'hello', '嗯嗯', '你好你好', '你好，你好！']) {
     const q = answerQuality(t)
@@ -480,5 +549,5 @@ test('问候刷分漏洞修复：你好等非回答判敷衍，各档扣分；�
   const real = answerQuality('面试官好。我在这个项目里负责前端页面，做了性能优化。')
   assert.equal(real.evasive, false, '问候开头但含实质内容不应判敷衍')
   assert.ok(real.score >= 50)
-  assert.equal(satisfactionDelta(answerQuality(NEUTRAL_SHORT), 1), 4, '认真短答小白档仍不扣分')
+  assert.equal(satisfactionDelta(answerQuality(NEUTRAL_SHORT), 1), 1, '认真短答小白档仍不扣分')
 })

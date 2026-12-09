@@ -21,6 +21,27 @@ export function sectionOfHead(text) {
 // 转换器把部分大字号标题误标为 name：分区标题→head；文档标题→title（原样保留）；职位标题→title（填意向）
 const DOC_TITLE = /^(个人简历|求职简历|简历|报考信息|个人介绍)$/
 const JOB_TITLE = /(经理|主管|总监|工程师|设计师|教师|医生|护士|专员|助理|会计|出纳|运营|销售|客服|文员|行政|人事|财务|市场)$/
+export const INTENT_LABEL = /求职意向|求职目标|应聘岗位|目标岗位|意向岗位/
+
+function associateIntentValue(slots) {
+  for (const [i, slot] of slots.entries()) {
+    if (slot.kind !== 'intent' || !slot.box) continue
+    const label = norm(slot.text)
+    if (label.match(INTENT_LABEL)?.[0] !== label) continue
+    const { x, y, w, h } = slot.box
+    const j = slots.findIndex((candidate) => {
+      const b = candidate.box
+      if (candidate.kind !== 'body' || !b || b.w < 120 || /[:：@]/.test(candidate.text)) return false
+      const distance = b.y - y
+      const overlap = Math.min(b.x + b.w, x + w) - Math.max(b.x, x)
+      return distance >= h / 3 && distance <= Math.max(50, h + 12) && overlap >= w / 2
+        && norm(candidate.text).length <= 24 && JOB_TITLE.test(norm(candidate.text))
+    })
+    if (j < 0) continue
+    slots[i] = { ...slot, kind: 'title' }
+    slots[j] = { ...slots[j], kind: 'title', fill: 'intent' }
+  }
+}
 
 // slots: [{kind, text, box?:{x,y,w,h}, order, section?}] → 同构数组，body/head 补 section
 export function associateSlots(slots) {
@@ -47,6 +68,7 @@ export function associateSlots(slots) {
       }
     }
   }
+  associateIntentValue(promoted)
   const heads = promoted
     .map((s, i) => ({ ...s, order: s.order ?? i, section: s.kind === 'head' ? s.section || sectionOfHead(s.text) : null }))
     .filter((s) => s.kind === 'head' && s.section)

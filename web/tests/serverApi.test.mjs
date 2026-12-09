@@ -5,11 +5,10 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { readZip } from '../src/lib/zip.js'
 
-const previousDataDir = process.env.OFFER_CATCHER_DATA_DIR
 const dataDir = await mkdtemp(path.join(tmpdir(), 'offer-catcher-api-'))
-process.env.OFFER_CATCHER_DATA_DIR = dataDir
 const { createApiServer } = await import('../server/index.mjs')
-const server = createApiServer()
+const server = createApiServer({ dataDir })
+const owner = { 'X-Resume-Owner': 'f4'.repeat(32) }
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const address = server.address()
 const base = `http://127.0.0.1:${address.port}`
@@ -22,14 +21,12 @@ after(async () => {
     server.closeAllConnections()
   })
   await rm(dataDir, { recursive: true, force: true })
-  if (previousDataDir === undefined) delete process.env.OFFER_CATCHER_DATA_DIR
-  else process.env.OFFER_CATCHER_DATA_DIR = previousDataDir
 })
 
 function post(route, body) {
   return fetch(base + route, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...owner },
     body: JSON.stringify(body),
   })
 }
@@ -44,7 +41,7 @@ test('模板摘要：157 款均带色系与版式密度，可用于组合筛选'
 })
 
 test('AI 对话修改不创建历史，照片及未编辑字段原样保留', async () => {
-  const before = await (await fetch(base + '/api/resumes')).json()
+  const before = await (await fetch(base + '/api/resumes', { headers: owner })).json()
   const info = {
     name: '离线验收',
     intent: '前端开发工程师',
@@ -66,7 +63,7 @@ test('AI 对话修改不创建历史，照片及未编辑字段原样保留', as
   assert.equal(result.info.photoData, photoData)
   assert.equal(result.info.photoMime, 'image/png')
   assert.deepEqual(result.changedFields, ['intent'])
-  const afterChat = await (await fetch(base + '/api/resumes')).json()
+  const afterChat = await (await fetch(base + '/api/resumes', { headers: owner })).json()
   assert.deepEqual(afterChat, before)
 })
 
@@ -80,6 +77,7 @@ test('正式生成才写入历史：头像进入 DOCX，sourceInfo 可完整恢�
     workRaw: '',
     selfEval: '关注用户体验。',
     contactRaw: '13800138000',
+    sourceFaithful: true,
     photoData,
     photoMime: 'image/png',
   }
@@ -92,10 +90,10 @@ test('正式生成才写入历史：头像进入 DOCX，sourceInfo 可完整恢�
   const contentTypes = new TextDecoder().decode(await zip.get('[Content_Types].xml'))
   assert.match(contentTypes, /<Override PartName="\/word\/media\/image1\.png" ContentType="image\/png"\/>/)
 
-  const resumes = await (await fetch(base + '/api/resumes')).json()
+  const resumes = await (await fetch(base + '/api/resumes', { headers: owner })).json()
   assert.equal(resumes.length, 1)
   assert.equal(resumes[0].id, id)
-  const meta = await (await fetch(`${base}/api/resumes/${encodeURIComponent(id)}/meta`)).json()
+  const meta = await (await fetch(`${base}/api/resumes/${encodeURIComponent(id)}/meta`, { headers: owner })).json()
   assert.deepEqual(meta.sourceInfo, info)
 })
 

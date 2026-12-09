@@ -3,6 +3,7 @@ node_modules/
 
 # 构建产物
 dist/
+/release/
 build/
 offer_catcher_app/www/
 
@@ -34,4 +35,9 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 
-# 注意：web/data/（resumes.json 索引与简历 docx）是应用数据，保留入库，不忽略
+# 私有运行数据与本地配置；已有的旧 web/data 记录原样保留，不再写入/发布。
+/.offer-catcher-runtime/
+/web/data/
+.env
+.env.*
+!.env.example
