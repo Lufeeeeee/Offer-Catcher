@@ -510,7 +510,7 @@ export function autoAdjust(tier, qualityScore) {
 
 // 学历校准：技校/专科/中专等职业教育背景（多为在校生/应届生），自动模式从基础档起步、追问强度封顶中等档，
 // 避免对层次尚未到位的候选人极限施压。仅识别教育层次这一有界信号，不堆砌行业词。
-const JUNIOR_EDU_RE = /(技工学校|技校|技师学院|高级技工|专科|大专|中专|中职|职业高中|职高|职业技术学院)/
+const JUNIOR_EDU_RE = /(技工学校|技校|技师学院|高级技工|专科|大专|中专|中职|职业高中|职高|职业技术学院|职业学院|专业技术学院)/
 export function isJuniorEducation(summary) {
   const education = summary?.education || ''
   if (JUNIOR_EDU_RE.test(education)) return true

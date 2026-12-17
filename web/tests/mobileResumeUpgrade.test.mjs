@@ -169,6 +169,16 @@ test('内容过少或写「暂无」时按求职意向扩写补写，保留用�
   assert.equal(formatResumeFields(again), formatResumeFields(result.contextPatch.resumeInfo))
 })
 
+test('学校学历推断：福州软件专业技术学院识别为专科，不误判为本科', () => {
+  const optimized = optimizeResumeText(parseResumeFields('姓名：黄恺杰\n年龄：18\n求职意向：物联网开发工程师\n教育背景：福州软件专业技术学院'))
+  assert.match(optimized.education, /^福州软件专业技术学院 · .+ · 专科/)
+  assert.doesNotMatch(optimized.education, /本科/)
+  const branch = optimizeResumeText(parseResumeFields('姓名：甲\n求职意向：软件工程师\n教育背景：某职业技术学院'))
+  assert.match(branch.education, /专科/)
+  const undergrad = optimizeResumeText(parseResumeFields('姓名：乙\n求职意向：软件工程师\n教育背景：福州大学'))
+  assert.match(undergrad.education, /本科/)
+})
+
 test('已有但很短的经历描述会被扩写为更充实的句子，不同求职方向补写内容不同', () => {
   const short = optimizeResumeText(parseResumeFields('姓名：甲\n求职意向：前端工程师\n项目经历：校园网站\n负责页面开发\n工作或实习经历：某公司实习\n参与页面修改'))
   assert.ok(short.projectsRaw.length > 40)

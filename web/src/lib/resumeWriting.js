@@ -225,10 +225,12 @@ export function looksLikeMajor(value) {
 // 从学校名称推断学历层次（只在用户未填写学历时使用）
 export function inferDegree(education = '') {
   const text = String(education || '')
-  if (/职业技术学院|职业学院|高等专科|专科学校|技师学院|高级技工/.test(text)) return '专科'
+  // 校名中带有「本科/学士/硕士/博士」等明确学历字样时以用户写法为准
   if (/本科|学士/.test(text)) return '本科'
   if (/硕士|研究生/.test(text)) return '硕士'
   if (/博士/.test(text)) return '博士'
+  // 专科层次校名：职业技术学院/职业学院/高等专科/专科学校/技师学院/高级技工，以及「XX专业技术学院」「XX技术学院」这类校名
+  if (/职业技术学院|职业学院|高等专科|专科学校|技师学院|高级技工|专业技术学院|技术学院/.test(text)) return '专科'
   if (/大学|学院/.test(text)) return '本科'
   if (/中学|高中|职高|中专|技校/.test(text)) return '高中'
   return ''
