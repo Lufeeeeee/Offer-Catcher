@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createRecognizer, createSpeechPlayer, mergeSpeechDraft, speechErrorMessage } from '../src/lib/speech.js'
+import { createRecognizer, createSpeechPlayer, mergeSpeechDraft, pickChineseVoice, speechErrorMessage, voiceProsody } from '../src/lib/speech.js'
 
 function fakeRecognizer(callbacks) {
   let recognizer
@@ -140,4 +140,67 @@ test('missing browser speech or a failure to start allows immediate text fallbac
   pending.values().next().value()
   assert.equal(await next, 'unavailable')
   assert.equal(pending.size, 0)
+})
+
+test('面试官音色：女声与男声分别选择匹配的中文音色，并优先自然声而非机械声', () => {
+  const voices = [
+    { name: 'Microsoft Huihui - Chinese (Simplified, PRC)', lang: 'zh-CN', voiceURI: 'huihui' },
+    { name: 'Microsoft Kangkang - Chinese (Simplified, PRC)', lang: 'zh-CN', voiceURI: 'kangkang' },
+    { name: 'Microsoft Yunxi Online (Natural) - Chinese (Mainland)', lang: 'zh-CN', voiceURI: 'yunxi' },
+    { name: 'Microsoft Xiaoxiao Online (Natural) - Chinese (Mainland)', lang: 'zh-CN', voiceURI: 'xiaoxiao' },
+    { name: 'eSpeak zh', lang: 'zh-CN', voiceURI: 'espeak' },
+  ]
+  const synth = { getVoices: () => voices }
+  assert.match(pickChineseVoice(synth, 'interviewer', 'female').name, /Xiaoxiao/)
+  assert.match(pickChineseVoice(synth, 'interviewer', 'male').name, /Yunxi/)
+  assert.match(pickChineseVoice(synth, 'coach', 'male').name, /Xiaoxiao/, '教练默认女声')
+  const onlyBasic = { getVoices: () => voices.slice(0, 2) }
+  assert.match(pickChineseVoice(onlyBasic, 'interviewer', 'female').name, /Huihui/)
+  assert.match(pickChineseVoice(onlyBasic, 'interviewer', 'male').name, /Kangkang/)
+  const onlyFemale = { getVoices: () => [voices[0]] }
+  assert.match(pickChineseVoice(onlyFemale, 'interviewer', 'male').name, /Huihui/, '没有男声时回退到可用中文音色')
+  assert.equal(pickChineseVoice({ getVoices: () => [] }, 'interviewer', 'male'), null)
+  // 语气：女声清亮、男声沉稳，语速随档位略有变化
+  const female = voiceProsody('interviewer', 'female', 2, 1)
+  const male = voiceProsody('interviewer', 'male', 2, 1)
+  assert.ok(female.pitch > male.pitch)
+  assert.ok(male.rate < female.rate)
+  assert.ok(voiceProsody('interviewer', 'female', 4, 1).rate < voiceProsody('interviewer', 'female', 2, 1).rate, '地狱档语速更紧')
+  assert.ok(voiceProsody('interviewer', 'female', 1, 1).rate > voiceProsody('interviewer', 'female', 2, 1).rate, '小白档语速更缓')
+  assert.ok(voiceProsody('coach', 'male', 2, 1).pitch > 1, '教练语气更柔和')
+})
+
+test('朗读器把性别对应的音色与语气传给原生插件和浏览器语音合成', async () => {
+  const spoken = []
+  const plugin = {
+    addListener: () => Promise.resolve({ remove: () => {} }),
+    speak: (options) => { spoken.push(options); return Promise.resolve() },
+    stopSpeaking: () => Promise.resolve(),
+  }
+  const { createNativeSpeechPlayer } = await import('../src/lib/speech.js')
+  const player = createNativeSpeechPlayer(plugin)
+  const pending = player.play('你好', { gender: 'male', tier: 3, rate: 1 })
+  assert.equal(spoken.length, 1)
+  assert.equal(spoken[0].gender, 'male')
+  assert.ok(spoken[0].pitch < 1 && spoken[0].rate < 1)
+  player.stop()
+  await pending
+
+  const utterances = []
+  const voices = [
+    { name: 'Microsoft Xiaoxiao Online (Natural) - Chinese (Mainland)', lang: 'zh-CN', voiceURI: 'xiaoxiao' },
+    { name: 'Microsoft Yunxi Online (Natural) - Chinese (Mainland)', lang: 'zh-CN', voiceURI: 'yunxi' },
+  ]
+  const synthesis = { speak: (u) => utterances.push(u), cancel: () => {}, getVoices: () => voices }
+  const browser = createSpeechPlayer(synthesis, class { constructor(text) { this.text = text } }, { setTimeout: () => 1, clearTimeout: () => {} })
+  const p1 = browser.play('女声题目', { gender: 'female' })
+  assert.match(utterances[0].voice.name, /Xiaoxiao/)
+  assert.ok(utterances[0].pitch > 1)
+  utterances[0].onend()
+  await p1
+  const p2 = browser.play('男声题目', { gender: 'male' })
+  assert.match(utterances[1].voice.name, /Yunxi/)
+  assert.ok(utterances[1].pitch < 1)
+  utterances[1].onend()
+  await p2
 })

@@ -195,21 +195,50 @@ export function createRecognizer(callbacks, Impl = SpeechRecognitionImpl, plugin
   }
 }
 
-const MALE_RE = /(kangkang|yunxi|yunyang|yunjian|yunfeng|yunye|male|男)/i
-const FEMALE_RE = /(huihui|xiaoxiao|yaoyao|xiaoyi|yunxia|female|女)/i
-// 优先神经网络自然声（Online/Natural），避免本地合成声的机器感
-const NATURAL_RE = /online|natural/i
-function pickChineseVoice(synthesis, role, gender) {
-  const voices = synthesis.getVoices()
-  const zhCN = voices.filter((v) => /zh[-_]CN/i.test(v.lang))
-  const pool = zhCN.length ? zhCN : voices.filter((v) => /^zh/i.test(v.lang))
-  const wantFemale = role === 'coach' || gender === 'female'
-  const match = (v) => wantFemale
-    ? (FEMALE_RE.test(v.name) || !MALE_RE.test(v.name))
-    : (MALE_RE.test(v.name) && !FEMALE_RE.test(v.name))
-  const candidates = pool.filter(match)
-  return candidates.find((v) => NATURAL_RE.test(v.name)) || candidates[0]
-    || pool.find((v) => NATURAL_RE.test(v.name)) || pool[0] || null
+// 中文音色识别：不同平台（Windows Edge/Chrome、Android、iOS、macOS）命名不同，按名字/voiceURI 归类男女声。
+const MALE_RE = /(kangkang|yunxi|yunyang|yunjian|yunfeng|yunye|yunhao|yunze|yunhao|yunjie|male|男|xiaoyu|云希|云扬|云健|云枫|云野|云泽|云皓|康康|晓宇)/i
+const FEMALE_RE = /(huihui|xiaoxiao|xiaoyi|yaoyao|yunxia|xiaohan|xiaomeng|xiaomo|xiaoqiu|xiaorui|xiaoshuang|xiaoxuan|xiaoyan|xiaoyou|xiaozhen|tingting|ting-ting|meijia|sinji|lili|female|女|晓晓|晓伊|晓涵|晓梦|晓墨|晓秋|晓睿|晓双|晓萱|晓颜|晓悠|晓臻|慧慧|瑶瑶|云夏|婷婷|美佳|中文女声)/i
+// 优先神经网络/自然声（Online/Natural/Neural/Premium/Enhanced），避开本地机械合成声
+const NATURAL_RE = /online|natural|neural|premium|enhanced|siri/i
+const ROBOTIC_RE = /espeak|compact|eSpeak|festival|pico/i
+const isZhVoice = (v) => /^zh([-_](CN|Hans|SG))?/i.test(String(v.lang || '')) || /chinese|mandarin|中文|普通话/i.test(String(v.name || ''))
+function pickChineseVoice(synthesis, role = 'interviewer', gender = 'female') {
+  const voices = synthesis.getVoices() || []
+  const zhCN = voices.filter((v) => /zh[-_](CN|Hans)/i.test(v.lang))
+  const pool = zhCN.length ? zhCN : voices.filter(isZhVoice)
+  if (!pool.length) return null
+  const wantFemale = role === 'coach' || gender !== 'male'
+  // 男声/女声各自评分：名字明确匹配 > 未被识别为异性 > 自然声加分 > 机械声减分
+  const score = (v) => {
+    const name = `${v.name || ''} ${v.voiceURI || ''}`
+    const female = FEMALE_RE.test(name)
+    const male = MALE_RE.test(name)
+    let value = 0
+    if (wantFemale) {
+      if (female && !male) value += 10
+      else if (male && !female) value -= 10
+    } else {
+      if (male && !female) value += 10
+      else if (female && !male) value -= 10
+    }
+    if (NATURAL_RE.test(name)) value += 6
+    if (ROBOTIC_RE.test(name)) value -= 8
+    if (/zh[-_]CN/i.test(v.lang || '')) value += 2
+    if (v.default) value += 1
+    return value
+  }
+  return [...pool].sort((a, b) => score(b) - score(a))[0] || null
+}
+
+// 面试官语气参数：女声清亮自然、男声沉稳；教练更柔和；不同难度有轻微语气差异，避免机械平调。
+export function voiceProsody(role = 'interviewer', gender = 'female', tier = 2, rate = 1) {
+  const base = Math.max(.5, Math.min(2, rate))
+  if (role === 'coach') return { rate: Math.max(.5, Math.min(2, base * 0.96)), pitch: 1.06, volume: 1 }
+  const male = gender === 'male'
+  const pitch = male ? 0.88 : 1.08
+  const pace = male ? 0.94 : 1.0
+  const tierFactor = tier >= 4 ? 0.95 : tier === 3 ? 0.97 : tier === 1 ? 1.03 : 1
+  return { rate: Math.max(.5, Math.min(2, base * pace * tierFactor)), pitch, volume: 1 }
 }
 
 export function createSpeechPlayer(synthesis, Utterance, timers = globalThis) {
@@ -229,11 +258,12 @@ export function createSpeechPlayer(synthesis, Utterance, timers = globalThis) {
       try {
         utterance = new Utterance(text)
         const voice = pickChineseVoice(synthesis, role, gender)
-        if (voice) utterance.voice = voice
+        if (voice) { utterance.voice = voice; utterance.voiceURI = voice.voiceURI; utterance.name = voice.name }
+        const prosody = voiceProsody(role, gender, tier, rate)
         utterance.lang = 'zh-CN'
         utterance.volume = Math.max(0, Math.min(1, volume))
-        utterance.rate = Math.max(.5, Math.min(2, rate * (role === 'coach' ? .98 : 1)))
-        utterance.pitch = role === 'coach' ? 1.05 : gender === 'female' ? 1.0 : 0.95
+        utterance.rate = prosody.rate
+        utterance.pitch = prosody.pitch
       } catch {
         resolve('unavailable')
         return
@@ -295,9 +325,10 @@ export function createNativeSpeechPlayer(plugin, timers = globalThis) {
       }).catch(() => {})
     } catch { /* ignore */ }
   }
-  const play = (text, { role = 'interviewer', gender = 'female', enabled = true, rate = 1, volume = 1, onActivity } = {}) => {
+  const play = (text, { role = 'interviewer', tier = 2, gender = 'female', enabled = true, rate = 1, volume = 1, onActivity } = {}) => {
     if (!enabled || !text || volume === 0) return Promise.resolve('skipped')
     if (!plugin) return Promise.resolve('unavailable')
+    const prosody = voiceProsody(role, gender, tier, rate)
     stop()
     removeHandles()
     return new Promise((resolve) => {
@@ -328,9 +359,10 @@ export function createNativeSpeechPlayer(plugin, timers = globalThis) {
         Promise.resolve(plugin.speak({
           text,
           utteranceId,
-          rate: Math.max(.5, Math.min(2, rate * (role === 'coach' ? .98 : 1))),
-          pitch: role === 'coach' ? 1.05 : gender === 'female' ? 1.0 : 0.95,
+          rate: prosody.rate,
+          pitch: prosody.pitch,
           volume: Math.max(0, Math.min(1, volume)),
+          gender: gender === 'male' ? 'male' : 'female',
         })).catch(() => playback.finish('unavailable'))
       } catch { playback.finish('unavailable') }
     })
@@ -344,5 +376,6 @@ const player = nativePlugin
   : createSpeechPlayer(ttsSupported ? window.speechSynthesis : null, ttsSupported ? window.SpeechSynthesisUtterance : null)
 export const cancelSpeech = () => player.stop()
 export const speak = (text, options) => player.play(text, options)
-export const getInterviewerVoice = () => (nativePlugin ? { name: 'native' } : ttsSupported ? pickChineseVoice(window.speechSynthesis, 'interviewer') : null)
+export const getInterviewerVoice = (gender = 'female') => (nativePlugin ? { name: 'native' } : ttsSupported ? pickChineseVoice(window.speechSynthesis, 'interviewer', gender) : null)
+export { pickChineseVoice }
 export const isSpeaking = () => (nativePlugin ? false : ttsSupported && window.speechSynthesis.speaking)

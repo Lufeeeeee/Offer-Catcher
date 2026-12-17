@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowUp, Check, ChevronDown, ChevronRight, FileText, Mic, Paperclip, Plus, Square, X, Zap } from 'lucide-react'
 import { AGENTS, QA_AGENT, getAgent, getSkill } from '../../lib/agents/registry.js'
 import { RESUME_ACCEPT } from '../../lib/readResumeFile.js'
@@ -58,6 +58,8 @@ export default forwardRef(function InputBar({ onSend, onStop, busy, effectiveSet
   const [menu, setMenu] = useState(null)
   const [agentId, setAgentId] = useState(null)
   const field = useRef(null)
+  const handle = useRef(null)
+  const [manualHeight, setManualHeight] = useState(null)
   const fileInput = useRef(null)
   const analyzeOnPick = useRef(false)
   const wrap = useRef(null)
@@ -74,9 +76,60 @@ export default forwardRef(function InputBar({ onSend, onStop, busy, effectiveSet
   const canSend = !locked && !voice.active && (effectiveText || (chosen && (chosen.templateId || !needsText.has(chosen.skillId))) || (file && !skill))
   const pickFile = (analyze = false) => { if (!locked) { analyzeOnPick.current = analyze; fileInput.current?.click() } }
   const choose = (selection) => { setChosen(selection); setMenu(null); field.current?.focus() }
+  // 输入框高度：默认随内容自动增高（最高约 42% 可视高度），超出后内部滚动；也可拖动顶部横条手动调整。
+  const maxFieldHeight = useCallback(() => {
+    const viewport = (typeof window !== 'undefined' && (window.visualViewport?.height || window.innerHeight)) || 720
+    return Math.max(160, Math.min(340, Math.round(viewport * 0.42)))
+  }, [])
+  const resizeField = useCallback(() => {
+    const el = field.current
+    if (!el) return
+    if (manualHeight != null) {
+      el.style.height = `${manualHeight}px`
+      el.style.overflowY = 'auto'
+      return
+    }
+    el.style.height = 'auto'
+    const max = maxFieldHeight()
+    const next = Math.min(max, Math.max(52, el.scrollHeight))
+    el.style.height = `${next}px`
+    el.style.overflowY = el.scrollHeight > max + 1 ? 'auto' : 'hidden'
+  }, [manualHeight, maxFieldHeight])
+  useLayoutEffect(() => { resizeField() }, [draft, resizeField])
+  useEffect(() => {
+    const onResize = () => { if (manualHeight == null) resizeField() }
+    window.addEventListener('resize', onResize)
+    window.visualViewport?.addEventListener('resize', onResize)
+    return () => { window.removeEventListener('resize', onResize); window.visualViewport?.removeEventListener('resize', onResize) }
+  }, [manualHeight, resizeField])
+  const startResize = (event) => {
+    if (event.button != null && event.button !== 0) return
+    event.preventDefault()
+    const el = field.current
+    if (!el) return
+    const startY = event.clientY
+    const startHeight = el.offsetHeight
+    const max = Math.max(160, Math.min(520, Math.round(((window.visualViewport?.height || window.innerHeight) || 720) * 0.62)))
+    let next = null
+    const move = (e) => {
+      next = Math.max(52, Math.min(max, Math.round(startHeight - (e.clientY - startY))))
+      setManualHeight(next)
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+      if (next != null) requestAnimationFrame(() => field.current?.focus())
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+  }
+  const resetFieldHeight = () => setManualHeight(null)
   const prefill = (text) => {
     setChosen(null)
     setMenu(null)
+    setManualHeight(null)
     setDraft((current) => {
       const trimmed = String(current || '').trim()
       if (!trimmed) return text
@@ -143,7 +196,26 @@ export default forwardRef(function InputBar({ onSend, onStop, busy, effectiveSet
         <span className="desk-token"><AgentAvatar agentId={chosen.agentId} size={20} /><span>{label}</span><button type="button" aria-label="取消指定技能" onClick={() => setChosen(null)} disabled={locked}><X size={14} /></button></span>
       </div>}
       {voice.notice && <p role="status" className="px-4 pt-2 text-xs text-text-subtle">{voice.notice}</p>}
+      <div
+        ref={handle}
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="拖动调整输入框高度，双击恢复自动高度"
+        title="拖动调整输入框高度，双击恢复自动高度"
+        className={`desk-resize-handle ${manualHeight != null ? 'is-manual' : ''}`}
+        tabIndex={0}
+        onPointerDown={startResize}
+        onDoubleClick={resetFieldHeight}
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+          e.preventDefault()
+          const base = field.current?.offsetHeight || 52
+          const delta = e.key === 'ArrowUp' ? 24 : -24
+          setManualHeight((prev) => Math.max(52, Math.min(520, (prev ?? base) + delta)))
+        }}
+      ><i /></div>
       <textarea ref={field} rows={2} aria-label="工作台消息" value={draft} placeholder={placeholderFor({ recording, reply, chosen, mode })} disabled={recording} readOnly={busy}
+        title="Enter 发送，Shift+Enter 换行"
         onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); submit() }
         }} className="desk-field" />

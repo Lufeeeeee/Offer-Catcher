@@ -38,6 +38,8 @@ public class SpeechPlugin extends Plugin implements RecognitionListener {
     private float pendingRate = 1f;
     private float pendingPitch = 1f;
     private float pendingVolume = 1f;
+    private String pendingGender = "female";
+    private String selectedGender = "female";
     private boolean recognitionActive = false;
     private boolean sessionEnded = false;
 
@@ -48,6 +50,7 @@ public class SpeechPlugin extends Plugin implements RecognitionListener {
                 tts = new TextToSpeech(getContext(), status -> {
                     if (status == TextToSpeech.SUCCESS && tts != null) {
                         tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
+                        selectVoice("female");
                         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                             @Override
                             public void onStart(String utteranceId) {
@@ -72,6 +75,7 @@ public class SpeechPlugin extends Plugin implements RecognitionListener {
                         });
                         ttsReady = true;
                         if (pendingText != null) {
+                            if (!pendingGender.equals(selectedGender)) selectVoice(pendingGender);
                             speakInternal(pendingText, pendingUtteranceId, pendingRate, pendingPitch, pendingVolume);
                             pendingText = null;
                         }
@@ -94,9 +98,11 @@ public class SpeechPlugin extends Plugin implements RecognitionListener {
         float rate = clamp(call.getFloat("rate", 1f), 0.5f, 2f);
         float pitch = clamp(call.getFloat("pitch", 1f), 0.5f, 2f);
         float volume = clamp(call.getFloat("volume", 1f), 0f, 1f);
+        String gender = "male".equals(call.getString("gender", "female")) ? "male" : "female";
         call.resolve();
         getActivity().runOnUiThread(() -> {
             if (ttsReady && tts != null) {
+                if (!gender.equals(selectedGender)) selectVoice(gender);
                 speakInternal(text, utteranceId, rate, pitch, volume);
             } else {
                 pendingText = text;
@@ -104,8 +110,42 @@ public class SpeechPlugin extends Plugin implements RecognitionListener {
                 pendingRate = rate;
                 pendingPitch = pitch;
                 pendingVolume = volume;
+                pendingGender = gender;
             }
         });
+    }
+
+    // 按性别从系统中文音色中挑选：优先名字带性别标识的高质量音色，否则用默认音色配合音高区分。
+    private void selectVoice(String gender) {
+        selectedGender = gender;
+        try {
+            if (tts == null) return;
+            java.util.Set<android.speech.tts.Voice> voices = tts.getVoices();
+            if (voices == null) return;
+            java.util.List<android.speech.tts.Voice> zh = new java.util.ArrayList<>();
+            for (android.speech.tts.Voice v : voices) {
+                Locale loc = v.getLocale();
+                if (loc != null && loc.getLanguage().equalsIgnoreCase("zh")) zh.add(v);
+            }
+            if (zh.isEmpty()) return;
+            boolean wantMale = "male".equals(gender);
+            java.util.regex.Pattern maleRe = java.util.regex.Pattern.compile("(kangkang|yunxi|yunyang|yunjian|yunfeng|yunye|yunhao|yunze|male|男|康康|云希|云扬|云健|云枫|云野)", java.util.regex.Pattern.CASE_INSENSITIVE);
+            java.util.regex.Pattern femaleRe = java.util.regex.Pattern.compile("(huihui|xiaoxiao|xiaoyi|yaoyao|yunxia|xiaohan|xiaomeng|xiaomo|xiaoqiu|xiaorui|xiaoshuang|xiaoxuan|xiaoyan|xiaoyou|xiaozhen|tingting|meijia|female|女|晓晓|晓伊|慧慧|瑶瑶|婷婷)", java.util.regex.Pattern.CASE_INSENSITIVE);
+            android.speech.tts.Voice best = null;
+            int bestScore = Integer.MIN_VALUE;
+            for (android.speech.tts.Voice v : zh) {
+                String name = (v.getName() == null ? "" : v.getName()) + " " + (v.getFeatures() == null ? "" : v.getFeatures().toString());
+                boolean female = femaleRe.matcher(name).find();
+                boolean male = maleRe.matcher(name).find();
+                int score = 0;
+                if (wantMale) { if (male && !female) score += 10; else if (female && !male) score -= 10; }
+                else { if (female && !male) score += 10; else if (male && !female) score -= 10; }
+                if (v.getQuality() >= android.speech.tts.Voice.QUALITY_HIGH) score += 3;
+                if ("CN".equalsIgnoreCase(v.getLocale().getCountry())) score += 2;
+                if (score > bestScore) { bestScore = score; best = v; }
+            }
+            if (best != null) tts.setVoice(best);
+        } catch (Exception ignored) { /* 选不到音色时继续使用默认音色 */ }
     }
 
     private void speakInternal(String text, String utteranceId, float rate, float pitch, float volume) {
