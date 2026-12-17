@@ -36,7 +36,7 @@ function useWorkspaceVoice(onMerge) {
 const CUES = [['当前简历', '（结合当前简历）'], ['最近练习', '（结合最近一次练习）'], ['面试设置', '（结合当前面试设置）']]
 // 这些技能需要用户先输入内容（回答、指令或 JD），不能用技能名代替消息。
 const needsText = new Set([
-  'resume.modify', 'coach.advice', 'basic.reply', 'qa.chat',
+  'resume.modify', 'resume.optimize', 'coach.advice', 'basic.reply', 'qa.chat',
   'interview.evaluate', 'interview.pressure', 'coach.star', 'job.jd', 'qa.code', 'qa.career',
 ])
 
@@ -66,12 +66,12 @@ export default forwardRef(function InputBar({ onSend, onStop, busy, effectiveSet
   const voice = useWorkspaceVoice((text) => setDraft((d) => mergeSpeechDraft(d, text)))
   const skill = getSkill(chosen?.agentId, chosen?.skillId)
   const reply = chosen?.questionId && skill?.id === 'interview.quick'
-  const label = reply ? '回答并追问' : skill?.label
+  const label = reply ? '回答并追问' : chosen?.templateId ? `使用模板 ${chosen.templateId}` : skill?.label
   const defaultText = skill && !needsText.has(skill.id) && !reply ? skill.label : ''
   const effectiveText = draft.trim() || defaultText
   const locked = busy || recording
   const activeMode = chosen ? chosen.agentId : mode
-  const canSend = !locked && !voice.active && (effectiveText || (file && !skill))
+  const canSend = !locked && !voice.active && (effectiveText || (chosen && (chosen.templateId || !needsText.has(chosen.skillId))) || (file && !skill))
   const pickFile = (analyze = false) => { if (!locked) { analyzeOnPick.current = analyze; fileInput.current?.click() } }
   const choose = (selection) => { setChosen(selection); setMenu(null); field.current?.focus() }
   useImperativeHandle(ref, () => ({

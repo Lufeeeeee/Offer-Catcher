@@ -14,6 +14,7 @@ export function taskProgress(task) {
     if (messages.at(-2)?.kind === 'question') return '待回答'
     return '待打开'
   }
+  if (last.kind === 'resume-templates') return '待选模板'
   if (last.kind === 'document' || last.kind === 'file-change' || last.kind === 'resume-preview') return '简历已就绪'
   if (last.kind === 'job-match') return '已分析岗位'
   if (last.kind === 'recruiter-screen') return '已初筛'

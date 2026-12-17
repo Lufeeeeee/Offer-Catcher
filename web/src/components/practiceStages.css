@@ -8,7 +8,11 @@
   min-height: 0;
   height: calc(var(--oc-visible-height, 100dvh) - 3.5rem);
   max-height: 100%;
+  transform: translateY(var(--oc-keyboard-offset, 0px));
 }
+
+.oc-keyboard-open .practice-composer { padding-bottom: 8px; }
+.oc-keyboard-open .practice-room { height: calc(var(--oc-visible-height, 100dvh) - 3.5rem); }
 
 .practice-conversation {
   display: grid;

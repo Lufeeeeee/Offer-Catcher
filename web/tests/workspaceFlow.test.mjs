@@ -76,7 +76,7 @@ test('新任务的简历修改不可自动选用别的草稿或最近的本机�
   const result = await resumeModify({ taskScoped: true, task: { context: {}, messages: [] }, message: '修改求职意向', aiSettings: { provider: 'local' } })
   assert.equal(reads, 0)
   assert.equal(result.contextPatch, undefined)
-  assert.ok(result.messages.some((m) => m.payload?.skillId === 'resume.generate'))
+  assert.ok(result.messages.some((m) => m.kind === 'text' && /简历模板/.test(m.text || '')))
 })
 
 test('基础识别按普通消息保存并结束请求，不改变已有交接卡或产生虚假报告', async () => {

@@ -93,16 +93,16 @@ test('resumeModify 优先用 task.context.resumeInfo，变更产出 file-change 
   assert.equal(result.contextPatch.resumeInfo.name, '林然')
 })
 
-test('resumeModify 无简历：引导生成 + handoff，零模型调用', async (t) => {
+test('resumeModify 无简历：对话内输出简历模板引导，不打开独立页面，零模型调用', async (t) => {
   useLocalStorage(t, memoryStorage())
   let calls = 0
   useFetch(t, async () => { calls += 1; throw new Error('不应请求网络') })
   const result = await resumeModify({ message: '把姓名改为张三', aiSettings: SETTINGS, task: { context: {}, messages: [] }, summary: null })
   assert.equal(calls, 0)
   assert.equal(result.messages[0].kind, 'text')
-  const handoff = result.messages.find((m) => m.kind === 'handoff')
-  assert.equal(handoff.payload.target, 'resume-modal')
-  assert.equal(handoff.payload.skillId, 'resume.generate')
+  assert.match(result.messages[0].text, /简历模板/)
+  assert.match(result.messages[0].text, /姓名：/)
+  assert.equal(result.messages.some((m) => m.kind === 'handoff'), false)
 })
 
 test('interviewerQuickQuestion 远程失败回退本地 firstQuestion', async (t) => {

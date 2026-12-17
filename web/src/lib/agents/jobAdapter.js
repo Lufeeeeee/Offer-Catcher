@@ -52,7 +52,7 @@ export async function jobMatch(ctx) {
   if (!info && !ctx.summary?.rawText) {
     return { messages: [
       { role: 'assistant', kind: 'text', agentId: 'job', text: '还没有简历，无法分析岗位匹配度。请先上传简历或用简历 Agent 生成一份。' },
-      { role: 'assistant', kind: 'handoff', agentId: 'resume', payload: { target: 'resume-modal', agentId: 'resume', skillId: 'resume.generate', label: '生成完整简历', description: '生成简历后再做岗位匹配', args: { initialPhase: 'chat' }, status: 'pending' } },
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: '生成简历后再做岗位匹配：请先发送「生成简历模板」，填写真实经历后我会调用优化技能输出优化后的简历内容。' },
     ] }
   }
   const jdText = ctx.task?.context?.jdText || cleanJd(ctx.message)
@@ -120,7 +120,7 @@ export async function jobGap(ctx) {
   if (!info && !ctx.summary?.rawText) {
     return { messages: [
       { role: 'assistant', kind: 'text', agentId: 'job', text: '还没有简历，无法分析能力差距。请先上传简历或生成一份简历。' },
-      { role: 'assistant', kind: 'handoff', agentId: 'resume', payload: { target: 'resume-modal', agentId: 'resume', skillId: 'resume.generate', label: '生成完整简历', description: '生成简历后再做能力差距分析', args: { initialPhase: 'chat' }, status: 'pending' } },
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: '生成简历后再做能力差距分析：请先发送「生成简历模板」，填写真实经历后我会调用优化技能输出优化后的简历内容。' },
     ] }
   }
   const jdText = ctx.task?.context?.jdText || cleanJd(ctx.message)
@@ -160,7 +160,7 @@ export async function jobGreeting(ctx) {
   if (!info && !summary.rawText) {
     return { messages: [
       { role: 'assistant', kind: 'text', agentId: 'job', text: '还没有简历信息，无法生成针对性的打招呼语。请先上传简历，或告诉我你的姓名、求职意向和核心经历。' },
-      { role: 'assistant', kind: 'handoff', agentId: 'resume', payload: { target: 'resume-modal', agentId: 'resume', skillId: 'resume.generate', label: '生成完整简历', description: '生成简历后再生成打招呼语', args: { initialPhase: 'chat' }, status: 'pending' } },
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: '生成简历后再生成打招呼语：请先发送「生成简历模板」，填写真实经历后我会调用优化技能输出优化后的简历内容。' },
     ] }
   }
   const role = roleFrom(ctx, memory) || info?.intent || summary.targetRole || '目标岗位'
@@ -181,7 +181,7 @@ export async function recruiterScreen(ctx) {
   if (!info && !ctx.summary?.rawText) {
     return { messages: [
       { role: 'assistant', kind: 'text', agentId: 'job', text: '还没有简历可供筛选。请先上传简历或生成一份简历。' },
-      { role: 'assistant', kind: 'handoff', agentId: 'resume', payload: { target: 'resume-modal', agentId: 'resume', skillId: 'resume.generate', label: '生成完整简历', description: '生成简历后再做招聘官筛选', args: { initialPhase: 'chat' }, status: 'pending' } },
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: '生成简历后再做招聘官筛选：请先发送「生成简历模板」，填写真实经历后我会调用优化技能输出优化后的简历内容。' },
     ] }
   }
   const jdText = ctx.task?.context?.jdText || cleanJd(ctx.message)
@@ -213,7 +213,7 @@ export async function prepareApplication(ctx) {
     step('resume-read', '简历 Agent · 等待个人经历', 'error')
     return { messages: [
       { role: 'assistant', kind: 'text', agentId: 'resume', text: '我还没有你的简历材料。先上传 PDF/Word，或告诉我姓名、求职意向和经历，我来帮你准备整套求职材料。' },
-      { role: 'assistant', kind: 'handoff', agentId: 'resume', payload: { target: 'resume-modal', agentId: 'resume', skillId: 'resume.generate', label: '生成完整简历', description: '准备简历后再继续岗位分析与面试准备', args: { initialPhase: 'chat' }, status: 'pending' } },
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: '准备简历后再继续岗位分析与面试准备：请先发送「生成简历模板」，填写真实经历后我会调用优化技能输出优化后的简历内容。' },
     ] }
   }
   step('resume-read', '简历 Agent · 已读取个人经历', 'done')

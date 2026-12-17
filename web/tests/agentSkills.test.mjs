@@ -109,7 +109,7 @@ test('简历质量体检、排版整理、自我介绍与版本对比：本地�
   assert.match(quality.messages[0].text, /简历质量评分/)
   assert.match(quality.messages[0].text, /预计篇幅/)
   const empty = await resumeQualityCheck({ task: { context: {}, messages: [] }, aiSettings: LOCAL, taskScoped: true })
-  assert.ok(empty.messages.some((m) => m.kind === 'handoff'))
+  assert.match(empty.messages[0].text, /简历模板/)
 
   const formatted = await resumeFormat({ task, aiSettings: LOCAL, message: '帮我排版', saveVersion: (info, meta) => ({ version: 2, id: 'rv-2', info, meta }) })
   assert.ok(formatted.messages.some((m) => m.kind === 'resume-preview'))

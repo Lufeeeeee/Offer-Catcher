@@ -14,13 +14,16 @@ function denyFetch(t) {
   return t.mock.method(globalThis, 'fetch', async () => { throw new Error('不应请求网络') })
 }
 
-test('制作请求和填回的简历材料在本机派发，不把姓名或年龄发给路由模型', async (t) => {
+test('制作请求输出简历模板，填回的模板材料在本机派发优化，不把姓名或年龄发给路由模型', async (t) => {
   const fetch = denyFetch(t)
-  for (const message of ['帮我制作一份简历', '姓名：虚构测试稿\n年龄：23\n求职意向：界面测试\n自我评价：想优化简历']) {
-    const result = await route(message, { aiSettings: REMOTE })
-    assert.equal(result.skillId, 'resume.generate')
-    assert.equal(result.skill.initialPhase, 'chat')
-  }
+  const generate = await route('帮我制作一份简历', { aiSettings: REMOTE })
+  assert.equal(generate.skillId, 'resume.generate')
+  assert.equal(generate.mode, 'inline')
+  assert.equal(generate.skill.exec, 'resumeTemplate')
+  const optimize = await route('姓名：虚构测试稿\n年龄：23\n求职意向：界面测试\n自我评价：想优化简历', { aiSettings: REMOTE })
+  assert.equal(optimize.skillId, 'resume.optimize')
+  assert.equal(optimize.mode, 'inline')
+  assert.equal(optimize.skill.exec, 'resumeOptimizeContent')
   assert.equal(fetch.mock.callCount(), 0)
 })
 
@@ -58,12 +61,12 @@ test('模糊、不支持、否定和多种请求只澄清，不套用上轮意�
 test('明确任务在离线和已授权远程模式均本地派发，保留简历和面试技能的执行方式', async (t) => {
   const fetch = denyFetch(t)
   const cases = [
-    ['你好，帮我生成简历', 'resume.generate', 'handoff'],
+    ['你好，帮我生成简历', 'resume.generate', 'inline'],
     ['检查一下我的简历', 'resume.analyze', 'inline'],
     ['能不能用这个简历面试？', 'resume.analyze', 'inline'],
     ['把求职意向改为前端工程师', 'resume.modify', 'inline'],
-    ['帮我导出 Word', 'resume.export', 'handoff'],
-    ['看看历史简历', 'resume.history', 'handoff'],
+    ['帮我导出 Word', 'resume.export', 'inline'],
+    ['看看历史简历', 'resume.history', 'inline'],
     ['开始模拟面试', 'interview.full', 'handoff'],
     ['请出一道面试题', 'interview.quick', 'inline'],
   ]
@@ -117,7 +120,7 @@ test('补充分配只在远程已授权时发送本条短消息，不发送任�
   assert.equal((await route(uncertainResume, { context, recentMessages })).agentId, 'basic')
   assert.equal((await route(`${uncertainResume}\n教育背景：私有简历正文`, { aiSettings: REMOTE })).agentId, 'basic')
   const result = await route(uncertainResume, { aiSettings: REMOTE, context, recentMessages })
-  assert.deepEqual([result.skillId, result.mode], ['resume.export', 'handoff'])
+  assert.deepEqual([result.skillId, result.mode], ['resume.export', 'inline'])
   assert.equal(fetch.mock.callCount(), 1)
 })
 

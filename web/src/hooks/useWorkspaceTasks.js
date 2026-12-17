@@ -5,7 +5,7 @@ import { deleteWorkspaceTask, readWorkspaceTasks, setActiveTaskId, upsertWorkspa
 import { basicReply } from '../lib/agents/basicAdapter.js'
 import { qaReply, qaCode, qaCareer, qaSummarize } from '../lib/agents/qaAdapter.js'
 import { resolveAgentSelection, routeMessage } from '../lib/agents/router.js'
-import { resumeAnalyze, resumeModify, resumeFromInterview, resumeQualityCheck, resumeFormat, resumeIntro, resumeVersionDiff, editableInfo } from '../lib/agents/resumeAdapter.js'
+import { resumeAnalyze, resumeModify, resumeFromInterview, resumeQualityCheck, resumeFormat, resumeIntro, resumeVersionDiff, resumeTemplate, resumeOptimizeContent, resumeTemplates, resumeSelectTemplate, resumeExport, resumeHistory, editableInfo } from '../lib/agents/resumeAdapter.js'
 import { interviewerDeepFollowUp, interviewerHint, interviewerQuickQuestion, interviewerEvaluate, interviewerPressure, interviewerPlan } from '../lib/agents/interviewerAdapter.js'
 import { coachAdvice, coachReview, coachStar, coachWeakness, coachTrend } from '../lib/agents/coachAdapter.js'
 import { jobMatch, recruiterScreen, prepareApplication, jobParseJd, jobGap, jobGreeting } from '../lib/agents/jobAdapter.js'
@@ -22,6 +22,7 @@ import { clearThinkingStage, markThinkingWriting, setThinkingStage } from '../li
 const execute = {
   basicReply, qaReply, qaCode, qaCareer, qaSummarize,
   resumeAnalyze, resumeModify, resumeFromInterview, resumeQualityCheck, resumeFormat, resumeIntro, resumeVersionDiff,
+  resumeTemplate, resumeOptimizeContent, resumeTemplates, resumeSelectTemplate, resumeExport, resumeHistory,
   interviewerQuickQuestion, interviewerHint, interviewerDeepFollowUp, interviewerEvaluate, interviewerPressure, interviewerPlan,
   coachReview, coachAdvice, coachStar, coachWeakness, coachTrend,
   jobMatch, recruiterScreen, prepareApplication, jobParseJd, jobGap, jobGreeting,

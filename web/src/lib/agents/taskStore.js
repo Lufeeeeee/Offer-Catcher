@@ -11,7 +11,7 @@ const MAX_TEXT = 4000
 const MAX_TITLE = 60
 const MAX_FIELD = 16000
 const EDITABLE_FIELDS = ['name', 'intent', 'education', 'skills', 'projectsRaw', 'workRaw', 'selfEval', 'contactRaw']
-const KINDS = new Set(['text', 'document', 'file-change', 'handoff', 'coach-summary', 'question', 'router-error', 'context', 'resume-preview', 'job-match', 'recruiter-screen'])
+const KINDS = new Set(['text', 'document', 'file-change', 'handoff', 'coach-summary', 'question', 'router-error', 'context', 'resume-preview', 'resume-templates', 'job-match', 'recruiter-screen'])
 const ROLES = new Set(['user', 'assistant', 'system'])
 const STATUS = new Set(['pending', 'done', 'error'])
 

@@ -46,21 +46,19 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
   const [modal, setModal] = useState(null)
   const dragDepth = useRef(0)
   const close = useCallback(() => setDrawer(null), [])
-  useImperativeHandle(ref, () => ({ appendReturn: ws.appendReturn, focusInput: () => composer.current?.focus() }))
+  useImperativeHandle(ref, () => ({ appendReturn: ws.appendReturn, focusInput: () => composer.current?.focus(), send: (text, options) => ws.send(text, options) }))
 
   const mode = normalizeMode(ws.task?.context?.mode)
   const handoff = (target, args = {}, message) => {
     close()
-    const title = target === 'resume-modal' ? '简历助手' : target === 'classic-upload' || target === 'classic-configure' || target === 'classic-interview' ? '模拟面试' : '面试练习'
+    const title = target === 'classic-upload' || target === 'classic-configure' || target === 'classic-interview' ? '模拟面试' : '面试练习'
     const task = ws.ensure(title, mode)
     const expected = message?.kind === 'document' ? message.id : message?.payload?.sourceId
     if ((target === 'classic-configure' || target === 'classic-upload') && expected && expected !== ws.material?.sourceId) {
       ws.appendReturn({ kind: 'context', text: '这个入口关联的是旧简历。请用当前材料重新发起面试。' }, { taskId: task.id })
       return
     }
-    const intakeId = target === 'resume-modal' && message?.payload?.intakeMessageId
-    const intakeText = intakeId && task.messages.find((item) => item.id === intakeId && item.role === 'user')?.text
-    onHandoff(target, intakeText ? { ...args, intakeText } : args, { taskId: task.id, ...(message?.kind === 'handoff' ? { messageId: message.id } : {}), sourceId: ws.material?.sourceId }, ws.material)
+    onHandoff(target, args, { taskId: task.id, ...(message?.kind === 'handoff' ? { messageId: message.id } : {}), sourceId: ws.material?.sourceId }, ws.material)
   }
   const history = () => { close(); onOpenHistory() }
   const downloadResume = async (info, templateId, format) => {
@@ -97,7 +95,7 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
     onHandoff('continue-practice', args, link)
   }
   const startInterview = (args = {}) => (ongoing || legacy ? resumePractice() : handoff('classic-configure', args))
-  const openResumes = () => { close(); setModal(null); handoff('resume-modal', { initialPhase: 'history' }) }
+  const openResumes = () => { close(); setModal(null); ws.send('我的简历') }
 
   const onPersonal = (id) => {
     close()
@@ -108,7 +106,7 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
   const onWelcomeAction = (card) => {
     if (card.action === 'ask') { ws.send(card.prompt); return }
     if (card.action === 'pick-file') { composer.current?.pickFile(); return }
-    if (card.action === 'resume-generate') { handoff('resume-modal', { initialPhase: 'chat' }); return }
+    if (card.action === 'resume-generate') { ws.send('生成简历模板'); return }
     if (card.action === 'resume-analyze') { ws.send(card.prompt, { selection: { agentId: 'resume', skillId: 'resume.analyze' } }); return }
     if (card.action === 'resume-modify') { ws.send(card.prompt, { selection: { agentId: 'resume', skillId: 'resume.modify' } }); return }
     if (card.action === 'interview-full') { startInterview(); return }
@@ -120,7 +118,7 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
   const attachments = (ws.task?.context?.attachments || [])
   const openAttachment = () => {
     const info = ws.task?.context?.resumeInfo || ws.material?.origin?.info
-    if (info) handoff('resume-modal', { initialInfo: info, initialTemplateId: ws.task?.context?.templateId, initialPhase: 'edit' })
+    if (info) ws.send('导出我的简历')
     else openResumes()
   }
   const nav = (mobile = false) => <LeftNav
@@ -185,7 +183,7 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
             onRestoreVersion={ws.restoreVersion}
             onDownloadResume={downloadResume}
             onSuggestion={(text) => ws.send(text)}
-            onHandoff={handoff} onSettings={onOpenSettings} onSkill={(s) => composer.current?.choose(s)} onFocusInput={() => composer.current?.focus()} />
+            onHandoff={handoff} onSettings={onOpenSettings} onSkill={(s) => (s?.templateId ? ws.send(`使用模板 ${s.templateId}`, { selection: s }) : composer.current?.choose(s))} onFocusInput={() => composer.current?.focus()} />
           <InputBar key={`composer-${ws.activeId}`} ref={composer} onSend={ws.send} onStop={ws.stop} busy={ws.busy} recording={iv.recording}
             effectiveSettings={iv.effectiveSettings} aiSettings={iv.aiSettings} cloudActive={iv.cloudActive} onOpenSettings={onOpenSettings} onSaveSettings={iv.handleSaveSettings}
             mode={mode} onModeChange={(next) => ws.setMode(ws.activeId, isForcedAgent(next) ? next : null)}

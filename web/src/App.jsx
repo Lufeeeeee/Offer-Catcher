@@ -4,7 +4,6 @@ import { useDialogFocus } from './lib/dialogFocus'
 import { RotateCcw, Settings2, Volume2, VolumeX, X } from 'lucide-react'
 import Workspace from './components/workspace/Workspace'
 import SettingsModal from './components/SettingsModal'
-import ResumeAgent from './components/ResumeAgent'
 import UploadStage from './components/UploadStage'
 import ConfigureStage from './components/ConfigureStage'
 import InterviewStage from './components/InterviewStage'
@@ -37,11 +36,6 @@ export default function App() {
   // 深度流程（上传/配置/面试/复盘）以全屏弹层承载，工作台为唯一页面；flowOpen 仅由转交卡开启。
   const [flowOpen, setFlowOpen] = useState(false)
   const workspaceRef = useRef(null)
-  const [agentInitialInfo, setAgentInitialInfo] = useState(null)
-  const [agentInitialTemplateId, setAgentInitialTemplateId] = useState(null)
-  const [agentIntakeText, setAgentIntakeText] = useState('')
-  const [agentPhase, setAgentPhase] = useState(null)
-  const [pendingSuggestion, setPendingSuggestion] = useState(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyId, setHistoryId] = useState(null)
   const archived = history.find((item) => item.id === historyId)
@@ -49,7 +43,6 @@ export default function App() {
   const resumeSuggestions = !lockedSettings?.demo && stage === 'report'
     ? buildResumeSuggestions(roundsRef.current, redos, summary?.rawText) : []
 
-  const resumeLink = useRef(null)
   const closeFlow = () => {
     if (recording) toggleMic()
     stopVoice()
@@ -60,25 +53,8 @@ export default function App() {
   const { panelRef: flowPanel, onKeyDown: flowKeys } = useDialogFocus(flowOpen, closeFlow)
   useEffect(() => { if (flowPanel.current) flowPanel.current.scrollTop = 0 }, [visibleStage, historyId, flowPanel])
   const openHistory = () => setHistoryOpen(true)
-  const closeAgent = () => {
-    setAgentPhase(null)
-    setPendingSuggestion(null)
-    setAgentInitialInfo(null)
-    setAgentInitialTemplateId(null)
-    setAgentIntakeText('')
-  }
-
   // 唯一交接入口：工作台转交卡 → 开深度流程弹层 / 开简历Agent模态（状态机不重建）。
   const launchHandoff = (target, args = {}, link, material) => {
-    if (target === 'resume-modal') {
-      resumeLink.current = link
-      setPendingSuggestion(null)
-      setAgentInitialInfo(args.initialInfo || null)
-      setAgentInitialTemplateId(args.initialTemplateId || null)
-      setAgentIntakeText(args.intakeText || '')
-      setAgentPhase(args.initialPhase || 'chat')
-      return
-    }
     if (target === 'continue-practice') {
       if (!iv.workspaceLink) iv.setWorkspaceLink(link)
       setHistoryId(null)
@@ -134,20 +110,20 @@ export default function App() {
     const row = roundsRef.current[suggestion.round - 1]
     const sourceText = suggestion.source === 'redo' ? redos[suggestion.round]?.answer : row?.a
     if (!sourceText?.includes(suggestion.quote)) return
-    resumeLink.current = iv.workspaceLink?.taskId ? { taskId: iv.workspaceLink.taskId } : null
-    setPendingSuggestion({ ...suggestion, sourceText, summary, origin: resumeOrigin })
-    setAgentPhase('chat')
+    // 不再打开独立简历页面：关闭面试流程，把原话发到工作台对话里交给简历助手优化。
+    closeFlow()
+    requestAnimationFrame(() => workspaceRef.current?.send(`请帮我优化这段简历素材：${suggestion.quote}`))
   }
   const resetFlow = () => {
     if (archived) setHistoryId(null)
     else reset()
   }
 
-  const openNestedResume = (phase) => {
-    resumeLink.current = iv.workspaceLink?.taskId ? { taskId: iv.workspaceLink.taskId } : null
-    setAgentPhase(phase)
+  const openResumeChat = (text) => {
+    closeFlow()
+    requestAnimationFrame(() => workspaceRef.current?.send(text))
   }
-  const modalOpen = !!(confirmOpen || settingsOpen || historyOpen || agentPhase || celebration)
+  const modalOpen = !!(confirmOpen || settingsOpen || historyOpen || celebration)
   return (
     <MotionConfig reducedMotion="user"><div className="bg-paper text-ink">
       <div inert={flowOpen || modalOpen ? '' : undefined}><Workspace
@@ -213,8 +189,8 @@ export default function App() {
                   error={error}
                   onSample={startAutoDemo}
                   onLoadSample={handleSample}
-                  onAgent={() => openNestedResume('chat')}
-                  onHistory={() => openNestedResume('history')}
+                  onAgent={() => openResumeChat('生成简历模板')}
+                  onHistory={() => openResumeChat('我的简历')}
                   onPasteResume={handlePasteResume}
                   onFile={handleFile}
                   onDrop={handleDrop}
@@ -318,28 +294,6 @@ export default function App() {
         onOpen={(entry) => { setHistoryId(entry.id); setHistoryOpen(false); setFlowOpen(true) }}
         onDelete={(id) => { if (removeHistory(id) && id === historyId) setHistoryId(null) }}
         onClose={() => setHistoryOpen(false)}
-      />
-      <ResumeAgent
-        open={!!agentPhase}
-        initialPhase={agentPhase || 'chat'}
-        initialTemplateId={agentInitialTemplateId}
-        pendingSuggestion={pendingSuggestion}
-        initialInfo={agentInitialInfo}
-        intakeText={agentIntakeText}
-        aiSettings={effectiveSettings}
-        onClose={closeAgent}
-        onComplete={(text, name, origin) => {
-          closeAgent()
-          const sourceId = `resume-${globalThis.crypto?.randomUUID?.() || Date.now()}`
-          if (flowOpen && iv.workspaceLink?.taskId === resumeLink.current?.taskId) handleAgentResume(text, name, origin, sourceId)
-          workspaceRef.current?.appendReturn({
-            id: sourceId, kind: 'document', agentId: 'resume',
-            payload: {
-              fileName: name, fileType: 'docx', name: origin?.info?.name, intent: origin?.info?.intent,
-              resumeId: origin?.resumeId, templateId: origin?.templateId, info: origin?.info, origin: 'agent',
-            },
-          }, resumeLink.current)
-        }}
       />
     </div></MotionConfig>
   )

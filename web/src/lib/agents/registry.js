@@ -2,24 +2,27 @@
 // icon 存字符串，UI 层用 lucide 映射表渲染；系统提示词来源见各 adapter。
 
 export const HANDOFF_TARGETS = [
-  'resume-modal', 'classic-upload', 'classic-configure', 'classic-interview', 'classic-report', 'history-report',
+  'classic-upload', 'classic-configure', 'classic-interview', 'classic-report', 'history-report',
 ]
 
 export const AGENTS = [
   {
     id: 'resume', name: '简历Agent', icon: 'FileText', accent: 'accent',
-    description: '生成、修改、诊断、排版、导出简历与管理历史简历',
+    description: '输出简历填写模板、挑选模板版式，并优化你填写的简历内容（经历、教育、技能等）',
     skills: [
-      { id: 'resume.generate', label: '生成完整简历', mode: 'handoff', target: 'resume-modal', initialPhase: 'chat', description: '按模板填写文字，选择照片，再整理并挑选版式' },
+      { id: 'resume.generate', label: '生成简历模板并优化内容', mode: 'inline', exec: 'resumeTemplate', description: '输出简历填写模板；你填写真实经历后，调用优化技能输出优化后的简历内容' },
+      { id: 'resume.optimize', label: '优化填写的简历内容', mode: 'inline', exec: 'resumeOptimizeContent', description: '解析你填写的模板文字，调用简历优化技能输出优化后的经历、教育、技能等内容' },
+      { id: 'resume.templates', label: '选择简历模板', mode: 'inline', exec: 'resumeTemplates', description: '从模板库挑选版式，预览与导出使用所选模板' },
+      { id: 'resume.selectTemplate', label: '使用指定模板', mode: 'inline', exec: 'resumeSelectTemplate', description: '选择并应用指定的简历模板版式' },
       { id: 'resume.analyze', label: '分析当前简历', mode: 'inline', exec: 'resumeAnalyze', description: '只读审阅当前简历，指出阻碍面试的问题及改进建议' },
-      { id: 'resume.modify', label: 'AI 修改简历', mode: 'inline', exec: 'resumeModify', description: '对话式修改简历、换模板、控制一页并返回预览卡' },
+      { id: 'resume.modify', label: 'AI 修改简历', mode: 'inline', exec: 'resumeModify', description: '对话式修改简历内容、控制一页并返回预览卡' },
       { id: 'resume.quality', label: '简历质量体检', mode: 'inline', exec: 'resumeQualityCheck', description: '本地检查简历完整性、量化结果、单页排版与岗位关键词，给出评分与改进项' },
       { id: 'resume.format', label: '一键排版整理', mode: 'inline', exec: 'resumeFormat', description: '规范教育背景、技能分隔与经历分段，生成可直接使用的排版预览' },
       { id: 'resume.intro', label: '生成面试自我介绍', mode: 'inline', exec: 'resumeIntro', description: '根据当前简历生成 1 分钟自我介绍与面试开场要点' },
       { id: 'resume.diff', label: '版本差异对比', mode: 'inline', exec: 'resumeVersionDiff', description: '对比当前会话最近两个简历版本，列出字段改动前后内容' },
       { id: 'resume.fromInterview', label: '根据面试结果修改简历', mode: 'inline', exec: 'resumeFromInterview', description: '结合复盘薄弱项自动优化简历并返回新版本' },
-      { id: 'resume.export', label: '导出 Word/PDF', mode: 'handoff', target: 'resume-modal', initialPhase: 'history', description: '把简历导出为 Word 或 PDF' },
-      { id: 'resume.history', label: '历史简历库', mode: 'handoff', target: 'resume-modal', initialPhase: 'history', description: '查看与管理历史简历' },
+      { id: 'resume.export', label: '导出 Word/PDF', mode: 'inline', exec: 'resumeExport', description: '输出当前简历优化内容与下载卡片，可下载 Word 或 PDF' },
+      { id: 'resume.history', label: '我的简历', mode: 'inline', exec: 'resumeHistory', description: '查看本机已保存的简历记录' },
     ],
   },
   {
@@ -101,12 +104,15 @@ export function getSkill(agentId, skillId) {
 
 // 手选技能不经过模型。题卡 id 只认顶层的显式选择，不接收外部的 args、mode 或转交目标。
 export function resolveExplicitRoute(selection) {
-  const { agentId, skillId, questionId } = selection || {}
+  const { agentId, skillId, questionId, templateId } = selection || {}
   const skill = getSkill(agentId, skillId)
   if (!skill) return null
   const acceptsQuestion = skill.id === 'interview.quick' || skill.id === 'interview.hint'
-  const args = acceptsQuestion && typeof questionId === 'string' && questionId.trim()
-    ? { questionId: questionId.trim() } : {}
+  const acceptsTemplate = skill.id === 'resume.selectTemplate'
+  const args = {
+    ...(acceptsQuestion && typeof questionId === 'string' && questionId.trim() ? { questionId: questionId.trim() } : {}),
+    ...(acceptsTemplate && typeof templateId === 'string' && templateId.trim() ? { templateId: templateId.trim().slice(0, 80) } : {}),
+  }
   return { ok: true, agentId, skillId: skill.id, mode: skill.mode, reason: '手动指定技能', skill, args }
 }
 
