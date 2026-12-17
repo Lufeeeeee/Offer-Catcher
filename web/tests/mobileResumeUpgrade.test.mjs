@@ -113,27 +113,73 @@ test('简历优化技能：解析用户填写的 9 项模板，只输出优化�
   assert.equal(roundTrip.info.intent, '前端工程师')
 })
 
-test('简历优化技能远程润色：保留数字与字段，模型新增数字时回退本地优化结果', async (t) => {
+test('简历优化技能远程润色：保留数字与字段，模型新增数字或内容过短时回退本地优化结果', async (t) => {
   useLocalStorage(t, memoryStorage())
   const REMOTE = { provider: 'custom', baseURL: 'https://opt.example/v1', apiKey: 'k', model: 'm' }
   const originalFetch = globalThis.fetch
   t.after(() => { globalThis.fetch = originalFetch })
   const polished = [
-    '姓名：林然', '年龄：23', '求职意向：前端工程师', '教育背景：示例大学 · 计算机科学 · 本科',
-    '专业技能：前端开发：React、TypeScript、Vite', '项目经历：订单系统', '负责订单页面重构，首屏加载时间降低 40%。',
-    '工作或实习经历：示例公司 · 前端实习生', '参与组件库开发，整理 12 个通用组件。',
-    '自我评价：认真负责。', '联系方式：13800138000',
+    '姓名：林然', '年龄：23', '求职意向：前端工程师',
+    '教育背景：示例大学 · 计算机科学 · 本科', '主修课程：数据结构、计算机网络、操作系统、Web 前端开发',
+    '专业技能：前端开发：React、TypeScript、Vite',
+    '项目经历：订单系统', '负责订单页面重构，梳理页面结构与组件拆分，首屏加载时间降低 40%，并优化资源加载与渲染流程，提升交互体验与代码可维护性。',
+    '工作或实习经历：示例公司 · 前端实习生', '参与组件库开发，整理 12 个通用组件，统一组件接口与命名规范，补充使用说明与示例，提升复用性与协作效率。',
+    '自我评价：认真负责，求职方向为前端工程师，具备 React、TypeScript、Vite 等专业技能；关注用户体验与前端工程化实践，习惯用组件化和规范化的方式组织代码，学习能力强，善于沟通协作，能够在反馈中快速迭代并保证交付质量。',
+    '联系方式：13800138000',
   ].join('\n')
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: polished } }] }) })
   const good = await resumeOptimizeContent({ message: FILLED, aiSettings: REMOTE, task: { id: 't1', context: {}, messages: [] }, taskScoped: true })
-  assert.match(good.messages[0].text, /已由 AI 模型润色表达/)
+  assert.match(good.messages[0].text, /已由 AI 模型扩写润色/)
   assert.match(good.messages[0].text, /订单系统/)
   assert.deepEqual(numbersIn(good.messages[0].text.split('已优化你的简历文字')[1] || ''), numbersIn(FILLED))
   // 模型编造新数字 → 丢弃远程结果，保留本地优化
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: `${polished}，性能提升 300%` } }] }) })
   const bad = await resumeOptimizeContent({ message: FILLED, aiSettings: REMOTE, task: { id: 't2', context: {}, messages: [] }, taskScoped: true })
   assert.doesNotMatch(bad.messages[0].text, /300%/)
-  assert.doesNotMatch(bad.messages[0].text, /已由 AI 模型润色/)
+  assert.doesNotMatch(bad.messages[0].text, /已由 AI 模型扩写润色/)
+  // 模型只输出很短的旧版结果（未扩写）→ 丢弃，保留本地扩写结果
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: '姓名：林然\n年龄：23\n求职意向：前端工程师\n教育背景：示例大学 · 计算机科学 · 本科\n专业技能：前端开发：React、TypeScript、Vite\n项目经历：订单系统\n负责订单页面重构，首屏加载时间降低 40%。\n工作或实习经历：示例公司 · 前端实习生\n参与组件库开发，整理 12 个通用组件。\n自我评价：认真负责。\n联系方式：13800138000' } }] }) })
+  const short = await resumeOptimizeContent({ message: FILLED, aiSettings: REMOTE, task: { id: 't3', context: {}, messages: [] }, taskScoped: true })
+  assert.doesNotMatch(short.messages[0].text, /已由 AI 模型扩写润色/)
+  assert.match(short.messages[0].text, /提升交互体验与代码可维护性/)
+})
+
+test('内容过少或写「暂无」时按求职意向扩写补写，保留用户数字且不编造新数字', async (t) => {
+  useLocalStorage(t, memoryStorage())
+  const sparse = [
+    '姓名：黄恺杰', '年龄：18', '求职意向：物联网开发工程师', '教育背景：福州软件职业技术学院',
+    '专业技能：软件技术', '项目经历：暂无', '工作或实习经历：暂无', '自我评价：表现良好', '联系方式：188888888',
+  ].join('\n')
+  const result = await resumeOptimizeContent({ message: sparse, aiSettings: LOCAL, task: { id: 't-sparse', context: {}, messages: [] }, taskScoped: true })
+  const text = result.messages[0].text
+  assert.match(text, /物联网环境监测系统/)
+  assert.match(text, /MQTT/)
+  assert.match(text, /嵌入式/)
+  assert.match(text, /主修课程：C 语言程序设计/)
+  assert.match(text, /福州软件职业技术学院 · 软件技术 · 专科/)
+  assert.match(text, /专业基础：软件技术/)
+  assert.match(text, /自我评价：表现良好，求职方向为物联网开发工程师/)
+  assert.match(text, /补写参考内容/)
+  assert.deepEqual(numbersIn(text.split('已优化你的简历文字')[1] || ''), numbersIn(sparse))
+  assert.ok(result.contextPatch.resumeInfo.projectsRaw.length > 60)
+  assert.ok(result.contextPatch.resumeInfo.workRaw.length > 60)
+  assert.ok(result.contextPatch.resumeInfo.skills.split('\n').length >= 4)
+  // 重复优化结果稳定
+  const again = optimizeResumeText(result.contextPatch.resumeInfo)
+  assert.equal(formatResumeFields(again), formatResumeFields(result.contextPatch.resumeInfo))
+})
+
+test('已有但很短的经历描述会被扩写为更充实的句子，不同求职方向补写内容不同', () => {
+  const short = optimizeResumeText(parseResumeFields('姓名：甲\n求职意向：前端工程师\n项目经历：校园网站\n负责页面开发\n工作或实习经历：某公司实习\n参与页面修改'))
+  assert.ok(short.projectsRaw.length > 40)
+  assert.match(short.projectsRaw, /负责页面开发。?，/)
+  assert.ok(short.workRaw.length > 40)
+  const backend = optimizeResumeText(parseResumeFields('姓名：乙\n求职意向：Java后端开发工程师\n项目经历：暂无\n工作或实习经历：暂无'))
+  const design = optimizeResumeText(parseResumeFields('姓名：丙\n求职意向：UI设计师\n项目经历：暂无\n工作或实习经历：暂无'))
+  assert.match(backend.projectsRaw, /Spring Boot|接口|数据库/)
+  assert.match(design.projectsRaw, /视觉|界面|原型/)
+  assert.notEqual(backend.projectsRaw, design.projectsRaw)
+  assert.ok(backend.selfEval.length >= 100)
 })
 
 test('9 项优化保留用户技能分组前缀，重复优化不叠加「前端开发：前端开发：」', () => {

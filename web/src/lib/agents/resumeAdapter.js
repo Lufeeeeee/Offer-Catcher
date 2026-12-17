@@ -13,7 +13,7 @@ import { optimizeResume, organizeResumeIntake } from '../resumeOptimize.js'
 import { parseResume } from '../resumeParse.js'
 import { diffResumeInfo, listResumeVersions } from '../resumeVersions.js'
 import { RESUME_INTAKE_TEMPLATE, formatResumeIntake, isResumeIntakeMessage, parseResumeIntake, RESUME_INTAKE_LIMIT } from '../resumeAgent.js'
-import { parseResumeFields, countResumeFields, optimizeResumeText, formatResumeFields, RESUME_FIELDS_TEMPLATE, numbersIn } from '../resumeText.js'
+import { parseResumeFields, countResumeFields, optimizeResumeText, formatResumeFields, generatedResumeParts, RESUME_FIELDS_TEMPLATE, numbersIn } from '../resumeText.js'
 import { templateDownloadUrl, templateFileName, templatePreviewUrl, templateHtmlUrl } from '../templateCatalog.js'
 import { basicReply } from './basicAdapter.js'
 
@@ -339,7 +339,8 @@ export async function resumeTemplate(ctx) {
   }
 }
 
-// 优化用户填写的简历内容：解析 9 项信息 → 本地优化 → 可选远程润色（校验不新增数字）→ 只输出优化后的文字。
+// 优化用户填写的简历内容：解析 9 项信息 → 本地扩写优化 → 可选远程扩写润色（校验不新增数字）→ 只输出优化后的文字。
+// 内容过短时扩写成完整句子；用户写「暂无/没写」的字段按求职意向与专业方向补写参考内容。
 export async function resumeOptimizeContent(ctx) {
   const message = String(ctx.message || '').trim()
   if (!message) return templateReply()
@@ -356,30 +357,33 @@ export async function resumeOptimizeContent(ctx) {
     return templateReply('没有识别到可优化的简历内容。请按下面的 9 项模板填写真实信息后再发送。')
   }
   const originalText = formatResumeFields(info)
+  const filledParts = generatedResumeParts(info)
   let optimized = optimizeResumeText(info)
   let optimizedText = formatResumeFields(optimized)
   let remoteNote = ''
   if (isRemoteReady(ctx.aiSettings)) {
     try {
       const prompt = [
-        '你是专业的简历文字优化助手。请润色用户填写的 9 项简历内容，让经历描述更专业、突出个人行动与可核实的结果，规范教育背景、技能与自我评价表述。',
-        '严格要求：只能润色表达与结构，禁止编造任何经历、公司、学校、技能或数字；用户原文中出现的数字必须原样保留，不得新增数字。',
+        '你是专业的简历文字优化助手。请把用户填写的 9 项简历内容扩写润色得更充实、更专业：经历描述要展开成 2–4 条完整句子，突出个人行动、方法与可核实的结果；自我评价扩写为 100–160 字的完整段落；教育背景可补充主修课程；技能按类别整理。',
+        '用户写「暂无」「没有」或留空的字段，请结合求职意向与专业方向补写一份合理、通用的参考内容（例如课程设计项目、校内实训、常见技能组合与主修课程），让简历看起来完整，用户可在此基础上修改。',
+        '严格要求：保留用户原文中的所有数字并原样输出；补写内容不得出现任何具体数字（如百分比、金额、人数、时间年限），不得编造真实公司名、学校名、奖项或证书；内容必须与求职意向匹配。',
         '保持「姓名：」「年龄：」「求职意向：」「教育背景：」「专业技能：」「项目经历：」「工作或实习经历：」「自我评价：」「联系方式：」这 9 个标签格式，只输出优化后的简历文字，不要额外解释。',
         '',
         optimizedText,
       ].join('\n')
       const polished = await chatRemote(ctx.aiSettings, [
-        { role: 'system', content: '你只润色简历文字，不编造事实，不新增数字。只输出润色后的简历文字。' },
+        { role: 'system', content: '你是简历文字扩写润色助手。把内容写充实、专业，可为空白字段补写通用参考内容，但不得新增任何数字，也不编造真实公司名、学校名或奖项。只输出 9 项标签格式的简历文字。' },
         { role: 'user', content: prompt },
-      ], { temperature: 0.3, timeout: 20000, signal: ctx.signal })
+      ], { temperature: 0.45, timeout: 30000, signal: ctx.signal })
       const cleaned = String(polished || '').trim()
       const parsed = parseResumeFields(cleaned)
       const allowed = new Set(numbersIn(originalText))
       const newNumbers = numbersIn(cleaned).filter((n) => !allowed.has(n))
-      if (cleaned && countResumeFields(parsed) >= 3 && newNumbers.length === 0) {
+      const complete = countResumeFields(parsed) >= 6 && ['name', 'intent', 'education', 'skills', 'projectsRaw', 'workRaw', 'selfEval'].filter((key) => String(parsed[key] || '').trim().length >= 12).length >= 5
+      if (cleaned && complete && newNumbers.length === 0 && cleaned.length >= optimizedText.length * 0.8) {
         optimized = optimizeResumeText({ ...optimized, ...parsed })
-        optimizedText = cleaned.slice(0, 6000)
-        remoteNote = '已由 AI 模型润色表达，未新增任何数字或经历。'
+        optimizedText = cleaned.slice(0, 8000)
+        remoteNote = '已由 AI 模型扩写润色，未新增任何数字；补写的参考内容请按真实情况核对修改。'
       }
     } catch { /* 远程润色失败时保留本地优化结果 */ }
   }
@@ -389,6 +393,7 @@ export async function resumeOptimizeContent(ctx) {
     optimizedText,
   ]
   if (remoteNote) lines.push('', `优化说明：${remoteNote}`)
+  else if (filledParts.length) lines.push('', `优化说明：内容偏少的部分（${filledParts.join('、')}）已按求职意向补写参考内容，请按你的真实情况核对修改。`)
   return {
     messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: lines.join('\n') }],
     contextPatch: { resumeInfo: optimized, ...(optimized.intent ? { role: optimized.intent } : {}) },
