@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  AUTO_MODE, HOME_CARDS, MODE_ORDER, agentDisplayName, defaultAttachmentPrompt, isForcedAgent, isUnifiedMode, modeConfig, modeTitle, modelLabel, normalizeMode, welcomeActions,
+  AUTO_MODE, MODE_ORDER, agentDisplayName, defaultAttachmentPrompt, isForcedAgent, isUnifiedMode, modeConfig, modeTitle, modelLabel, normalizeMode, welcomeActions,
 } from '../src/lib/workspaceModes.js'
 import { filterAndGroupTasks, taskCategory, taskMatchesFilter, taskMatchesQuery } from '../src/lib/agents/sessionHistory.js'
 import { QA_AGENT, defaultSkillFor, getAgent, getSkill } from '../src/lib/agents/registry.js'
@@ -27,9 +27,9 @@ test('工作台模式：AI 问答为统一调度入口，旧会话专业模式�
   assert.equal(modeTitle(null), '新建对话')
   assert.equal(modeTitle('resume'), '简历助手')
   assert.equal(modeConfig('qa').label, 'AI 问答')
+  assert.equal(modeConfig(null).label, 'AI 问答')
+  assert.equal(modeConfig(null).title, 'AI 问答')
   assert.deepEqual(MODE_ORDER, ['auto', 'resume', 'interviewer', 'coach', 'job'])
-  assert.deepEqual(HOME_CARDS.map((card) => card.id), ['home-resume', 'home-interview', 'home-job', 'home-coach'])
-  assert.ok(HOME_CARDS.every((card) => card.action === 'ask' && card.prompt))
   const qaCards = welcomeActions('qa')
   assert.ok(qaCards.length >= 6)
   assert.ok(qaCards.some((card) => card.label === '简历助手'))
@@ -39,7 +39,8 @@ test('工作台模式：AI 问答为统一调度入口，旧会话专业模式�
   for (const mode of ['resume', 'interviewer', 'coach', 'job']) {
     assert.ok(welcomeActions(mode).length >= 2, `${mode} 缺少欢迎操作`)
   }
-  assert.equal(welcomeActions(null).length, 0)
+  assert.equal(welcomeActions(null).length, qaCards.length)
+  assert.equal(welcomeActions(AUTO_MODE).length, qaCards.length)
   assert.equal(agentDisplayName('qa'), 'AI 问答')
   assert.equal(agentDisplayName('router'), 'AI 调度')
   assert.equal(modelLabel({ provider: 'shared' }, { provider: 'shared' }), '共享远程模型')

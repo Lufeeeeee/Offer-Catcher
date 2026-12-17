@@ -5,7 +5,7 @@ import useWorkspaceTasks from '../../hooks/useWorkspaceTasks.js'
 import { generateDocx } from '../../lib/api.js'
 import { canRequestResumeLayout, requestResumeLayout } from '../../lib/resumeLayout.js'
 import { isNative, saveAndShareDocx } from '../../lib/native.js'
-import { AUTO_MODE, isForcedAgent, normalizeMode } from '../../lib/workspaceModes.js'
+import { isForcedAgent, normalizeMode } from '../../lib/workspaceModes.js'
 import ChatFlow from './ChatFlow.jsx'
 import HistoryPanel from './HistoryPanel.jsx'
 import InputBar from './InputBar.jsx'
@@ -29,7 +29,7 @@ async function saveResumeFile(bytes, filename) {
   window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
 }
 
-export default forwardRef(function Workspace({ iv, onHome, onOpenSettings, onOpenHistory, onHandoff }, ref) {
+export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory, onHandoff }, ref) {
   const ws = useWorkspaceTasks(iv)
   const composer = useRef(null)
   const shell = useRef(null)
@@ -79,17 +79,9 @@ export default forwardRef(function Workspace({ iv, onHome, onOpenSettings, onOpe
     }
   }
 
-  // 首页与 AI 问答都进入统一调度模式；当前会话仍是空白时直接切换，否则新建会话。
-  const openMode = (next) => {
-    const target = normalizeMode(next)
-    if (!ws.task) {
-      ws.newConversation(target)
-    } else if (ws.task.messages.length === 0) {
-      if (target) ws.setMode(ws.activeId, target)
-      else if (ws.task.context?.mode) ws.setMode(ws.activeId, null)
-    } else {
-      ws.newConversation(target)
-    }
+  // AI 问答是统一调度入口；当前会话仍是空白时直接复用，否则新建会话。
+  const openQa = () => {
+    if (!ws.task || ws.task.messages.length > 0) ws.newConversation(null)
     close()
     requestAnimationFrame(() => composer.current?.focus())
   }
@@ -133,8 +125,7 @@ export default forwardRef(function Workspace({ iv, onHome, onOpenSettings, onOpe
     collapsed={!mobile && leftCollapsed}
     onCollapse={mobile ? undefined : () => setLeftCollapsed((v) => !v)}
     onNew={newConversation}
-    onHome={() => openMode(null)}
-    onQa={() => openMode('qa')}
+    onQa={openQa}
     onPersonal={onPersonal}
     onSettings={() => { close(); onOpenSettings() }}
     onProfile={() => { close(); setModal('profile') }}

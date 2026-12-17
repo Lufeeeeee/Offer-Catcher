@@ -155,7 +155,6 @@ export default function App() {
         iv={iv}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenHistory={openHistory}
-        onHome={() => { window.location.hash = '#/' }}
         onHandoff={launchHandoff}
       /></div>
 

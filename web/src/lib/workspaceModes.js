@@ -57,13 +57,6 @@ export const MODE_CONFIG = {
   },
 }
 
-export const HOME_CARDS = [
-  { id: 'home-resume', tone: 'resume', label: '简历助手', description: '制作或优化简历', icon: 'FileText', action: 'ask', prompt: '帮我制作一份简历' },
-  { id: 'home-interview', tone: 'interviewer', label: '模拟面试', description: '开始真实面试', icon: 'Briefcase', action: 'ask', prompt: '开始模拟面试' },
-  { id: 'home-job', tone: 'job', label: '岗位分析', description: '分析岗位要求', icon: 'Target', action: 'ask', prompt: '帮我分析岗位匹配度' },
-  { id: 'home-coach', tone: 'coach', label: '面试复盘', description: '找出提升方向', icon: 'BarChart3', action: 'ask', prompt: '复盘最近练习' },
-]
-
 export const MODE_ACTIONS = {
   auto: [],
   // AI 问答是统一入口：专业 Agent 与通用问答都在这里，由 AI 调度按意图分派。
@@ -122,14 +115,15 @@ export function normalizeMode(mode) {
   return MODE_CONFIG[mode] ? mode : null
 }
 
-// 统一调度模式：首页自动、AI 问答入口，均由 AI 调度识别意图后分派。
+// 统一调度模式：AI 问答入口及未指定模式的会话，均由 AI 调度识别意图后分派。
 export function isUnifiedMode(mode) {
   const key = normalizeMode(mode)
   return !key || key === 'qa'
 }
 
+// 未指定模式的新会话直接展示 AI 问答欢迎界面。
 export function modeConfig(mode) {
-  return MODE_CONFIG[normalizeMode(mode) || AUTO_MODE]
+  return MODE_CONFIG[normalizeMode(mode) || 'qa']
 }
 
 export function modeTitle(mode) {
@@ -148,7 +142,7 @@ export function agentDisplayName(agentId) {
 }
 
 export function welcomeActions(mode) {
-  return MODE_ACTIONS[normalizeMode(mode) || AUTO_MODE] || []
+  return MODE_ACTIONS[normalizeMode(mode) || 'qa'] || []
 }
 
 // 只上传附件、未填写文字时使用的默认指令，按当前模式选择对应 Agent 的默认动作。

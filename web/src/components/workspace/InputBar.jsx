@@ -107,7 +107,6 @@ export default forwardRef(function InputBar({ onSend, onStop, busy, effectiveSet
   }
   const forced = isForcedAgent(mode)
   const modeText = chosen ? agentDisplayName(chosen.agentId) : forced ? modeTitle(mode) : '自动调度'
-  const modeBadge = modeText
   const modeEntries = [AUTO_MODE, ...MODE_ORDER.filter((id) => id !== AUTO_MODE)]
 
   return <div className="desk-composer-pad">
@@ -140,7 +139,7 @@ export default forwardRef(function InputBar({ onSend, onStop, busy, effectiveSet
         <button type="button" disabled={locked} className="desk-tool" aria-label="添加附件" title="添加 PDF / Word / TXT 附件" onClick={() => pickFile()}><Paperclip size={18} /></button>
         <button type="button" data-skills className="desk-tool" aria-label="指定 Agent 或添加上下文" title="指定助手与技能" disabled={locked} aria-expanded={menu === 'skills'} onClick={(e) => menuButton('skills', e.currentTarget)}><Plus size={18} /></button>
         <button type="button" className="desk-mode-btn" aria-label={`切换模式：${modeText}`} title={modeText} aria-expanded={menu === 'mode'} onClick={(e) => menuButton('mode', e.currentTarget)}>
-          {forced ? <AgentAvatar agentId={mode} size={18} /> : <Zap size={14} />}<span className="truncate">{modeBadge}</span><ChevronDown size={12} />
+          {forced ? <AgentAvatar agentId={mode} size={18} /> : <Zap size={14} />}<span className="truncate">{modeText}</span><ChevronDown size={12} />
         </button>
         <ModelSelect effectiveSettings={effectiveSettings} aiSettings={aiSettings} cloudActive={cloudActive} onSaveSettings={onSaveSettings} onOpenSettings={onOpenSettings} className="desk-model" />
         <div className="ml-auto flex shrink-0 items-center gap-1">
