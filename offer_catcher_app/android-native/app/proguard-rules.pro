@@ -1,0 +1,2 @@
+-keep class com.offercatcher.app.data.** { *; }
+-dontwarn org.apache.pdfbox.**
