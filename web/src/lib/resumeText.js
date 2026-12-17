@@ -68,11 +68,24 @@ function polishExperience(raw) {
 export function optimizeResumeText(input) {
   const info = input || {}
   const education = normalizeEducation(info.education || '').join('\n')
+  // 用户已用「分类：技能」写法时按行保留分类，避免分组后出现「前端开发：前端开发：…」重复。
   const skillRaw = String(info.skills || '').trim()
-  const { lines: skillLines, tokens } = groupSkills(skillRaw)
-  const skills = skillRaw
-    ? (tokens.length >= 3 ? skillLines.join('\n') : splitSkillTokens(skillRaw).join('、') || skillRaw)
-    : ''
+  const groupedLines = skillRaw.split('\n').map((line) => line.trim()).filter((line) => /^[^：:\n]{1,12}[：:]\s*\S/.test(line))
+  let skills = ''
+  if (groupedLines.length) {
+    const seenGroups = new Map()
+    for (const line of groupedLines) {
+      const idx = line.search(/[：:]/)
+      const label = line.slice(0, idx).trim()
+      const items = splitSkillTokens(line.slice(idx + 1))
+      if (!items.length) continue
+      seenGroups.set(label, [...new Set([...(seenGroups.get(label) || []), ...items])])
+    }
+    skills = [...seenGroups].map(([label, items]) => `${label}：${items.join('、')}`).join('\n')
+  } else {
+    const { lines: skillLines, tokens } = groupSkills(skillRaw)
+    skills = skillRaw ? (tokens.length >= 3 ? skillLines.join('\n') : splitSkillTokens(skillRaw).join('、') || skillRaw) : ''
+  }
   const intent = normalizeIntent(info.intent || '')
   const projectsRaw = polishExperience(info.projectsRaw)
   const workRaw = polishExperience(info.workRaw)

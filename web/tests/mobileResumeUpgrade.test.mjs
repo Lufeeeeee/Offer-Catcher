@@ -136,6 +136,13 @@ test('简历优化技能远程润色：保留数字与字段，模型新增数�
   assert.doesNotMatch(bad.messages[0].text, /已由 AI 模型润色/)
 })
 
+test('9 项优化保留用户技能分组前缀，重复优化不叠加「前端开发：前端开发：」', () => {
+  const grouped = parseResumeFields('姓名：林然\n专业技能：前端开发：React、TypeScript、Vite\n后端开发：Java、MySQL')
+  const once = optimizeResumeText(grouped)
+  assert.equal(once.skills, '前端开发：React、TypeScript、Vite\n后端开发：Java、MySQL')
+  assert.equal(optimizeResumeText(once).skills, once.skills)
+})
+
 test('简历模板技能在收到已填写内容时自动进入优化流程', async (t) => {
   useLocalStorage(t, memoryStorage())
   const result = await resumeTemplate({ message: FILLED, aiSettings: LOCAL, task: { id: 'task-auto', context: {}, messages: [] }, taskScoped: true })
