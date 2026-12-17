@@ -70,8 +70,10 @@ function polishExperience(raw) {
 }
 
 // 优化 9 项简历内容：规范字段、整理并补全技能分组与教育背景、扩写经历与自我评价；不新增数字。
-export function optimizeResumeText(input) {
+// options.refill：用户明确要求重写/补写的字段（projectsRaw / workRaw / skills / selfEval），即使原内容非空也按方向重新生成参考内容。
+export function optimizeResumeText(input, options = {}) {
   const info = input || {}
+  const refill = new Set(Array.isArray(options.refill) ? options.refill : [])
   const intent = normalizeIntent(info.intent || '')
   const rawEducation = String(info.education || '').trim()
   const rawSkills = String(info.skills || '').trim()
@@ -91,7 +93,9 @@ export function optimizeResumeText(input) {
 
   // 专业技能：用户已按「分类：技能」写法时保留并去重；过少或只写专业名时按方向补全分组
   let skills = ''
-  if (isEmptyish(rawSkills)) {
+  if (refill.has('skills')) {
+    skills = expandSkillsText('', domain, majorHint) || ''
+  } else if (isEmptyish(rawSkills)) {
     skills = expandSkillsText('', domain, majorHint) || ''
   } else {
     const groupedLines = rawSkills.split('\n').map((line) => line.trim()).filter((line) => /^[^：:\n]{1,12}[：:]\s*\S/.test(line))
@@ -117,12 +121,12 @@ export function optimizeResumeText(input) {
   // 技能标签行里的技能项（供自我评价引用），跳过「专业基础」与分类前缀
   const skillItemTokens = skills.split('\n').filter((line) => !/^专业基础[：:]/.test(line)).flatMap((line) => line.replace(/^[^：:\n]{1,12}[：:]\s*/, '').split(/[、,，;；]+/)).map((item) => item.trim()).filter((item) => item && !looksLikeMajor(item))
 
-  // 项目/工作经历：暂无或只有标题时按方向补写参考段落；已有描述做润色扩写
-  const projectsRaw = expandExperienceText(polishExperience(info.projectsRaw), 'project', domain)
-  const workRaw = expandExperienceText(polishExperience(info.workRaw), 'work', domain)
+  // 项目/工作经历：暂无或只有标题时按方向补写参考段落；已有描述做润色扩写；用户明确要求重写时按方向重新生成
+  const projectsRaw = expandExperienceText(polishExperience(refill.has('projectsRaw') ? '' : info.projectsRaw), 'project', domain)
+  const workRaw = expandExperienceText(polishExperience(refill.has('workRaw') ? '' : info.workRaw), 'work', domain)
 
-  // 自我评价：融合原话、意向与技能，扩写成完整段落
-  let selfEval = expandSelfEvalText(info.selfEval, { domain, intent, skillTokens: skillItemTokens })
+  // 自我评价：融合原话、意向与技能，扩写成完整段落；要求重写时按方向生成完整参考段落
+  let selfEval = expandSelfEvalText(refill.has('selfEval') ? '' : info.selfEval, { domain, intent, skillTokens: skillItemTokens })
   if (selfEval && intent && !selfEval.includes(intent)) selfEval = `${selfEval.replace(/[。.!！]$/, '')}，求职方向为${intent}。`
 
   const out = {

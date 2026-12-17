@@ -8,6 +8,7 @@ import { prefillConfirmedResume } from '../confirmedResume.js'
 import { readPracticeHistory } from '../practiceHistory.js'
 import { reportForHistoryEntry } from '../practiceFeedback.js'
 import { checkResumeQuality, qualityNotes } from '../resumeQuality.js'
+import { isReferenceContent } from '../resumeWriting.js'
 import { readAgentMemory, buildMemoryPrompt } from '../agentMemory.js'
 import { optimizeResume, organizeResumeIntake } from '../resumeOptimize.js'
 import { parseResume } from '../resumeParse.js'
@@ -339,6 +340,70 @@ export async function resumeTemplate(ctx) {
   }
 }
 
+// 优化 9 项信息的共享管线：本地扩写优化 → 可选远程扩写润色（校验不新增数字）→ 只输出优化后的文字。
+// options.refill：用户明确要求重写/补写的字段；options.roleNote：按岗位定制时的补充要求。
+async function optimizePipeline(ctx, info, { refill = [], roleNote = '', heading = '已优化你的简历文字（可直接复制到下载好的模板中）：', extraNote = '' } = {}) {
+  const originalText = formatResumeFields(info)
+  const filledParts = generatedResumeParts(info)
+  const refillLabels = refill.map((key) => FIELD_LABELS[key] || key).filter(Boolean)
+  let optimized = optimizeResumeText(info, { refill })
+  let optimizedText = formatResumeFields(optimized)
+  let remoteNote = ''
+  if (isRemoteReady(ctx.aiSettings)) {
+    try {
+      const prompt = [
+        '你是专业的简历文字优化助手。请把用户填写的 9 项简历内容扩写润色得更充实、更专业：经历描述要展开成 2–4 条完整句子，突出个人行动、方法与可核实的结果；自我评价扩写为 100–160 字的完整段落；教育背景可补充主修课程；技能按类别整理。',
+        '用户写「暂无」「没有」或留空的字段，请结合求职意向与专业方向补写一份合理、通用的参考内容（例如课程设计项目、校内实训、常见技能组合与主修课程），让简历看起来完整，用户可在此基础上修改。',
+        roleNote ? `本次重点要求：${roleNote}` : '',
+        refillLabels.length ? `用户明确要求重写/补写的字段：${refillLabels.join('、')}，请按求职意向重新撰写这些字段。` : '',
+        '严格要求：保留用户原文中的所有数字并原样输出；补写内容不得出现任何具体数字（如百分比、金额、人数、时间年限），不得编造真实公司名、学校名、奖项或证书；内容必须与求职意向匹配。',
+        '保持「姓名：」「年龄：」「求职意向：」「教育背景：」「专业技能：」「项目经历：」「工作或实习经历：」「自我评价：」「联系方式：」这 9 个标签格式，只输出优化后的简历文字，不要额外解释。',
+        '',
+        optimizedText,
+      ].filter(Boolean).join('\n')
+      const polished = await chatRemote(ctx.aiSettings, [
+        { role: 'system', content: '你是简历文字扩写润色助手。把内容写充实、专业，可为空白字段补写通用参考内容，但不得新增任何数字，也不编造真实公司名、学校名或奖项。只输出 9 项标签格式的简历文字。' },
+        { role: 'user', content: prompt },
+      ], { temperature: 0.45, timeout: 30000, signal: ctx.signal })
+      const cleaned = String(polished || '').trim()
+      const parsed = parseResumeFields(cleaned)
+      const allowed = new Set(numbersIn(originalText))
+      const newNumbers = numbersIn(cleaned).filter((n) => !allowed.has(n))
+      const complete = countResumeFields(parsed) >= 6 && ['name', 'intent', 'education', 'skills', 'projectsRaw', 'workRaw', 'selfEval'].filter((key) => String(parsed[key] || '').trim().length >= 12).length >= 5
+      if (cleaned && complete && newNumbers.length === 0 && cleaned.length >= optimizedText.length * 0.8) {
+        // 模型漏掉的用户已有字段（年龄/姓名/联系方式）用本地结果补回，避免把已填内容丢掉
+        let fixed = cleaned
+        for (const key of ['name', 'age', 'contactRaw']) {
+          if (!parsed[key] && optimized[key]) {
+            parsed[key] = optimized[key]
+            const label = { name: '姓名', age: '年龄', contactRaw: '联系方式' }[key]
+            const line = `${label}：${optimized[key]}`
+            const lineRe = new RegExp(`^[ \t]*${label}[：:].*$`, 'm')
+            fixed = lineRe.test(fixed) ? fixed.replace(lineRe, line) : `${fixed}\n${line}`
+          }
+        }
+        // 模型把技能分类改写成散文时，保留本地更清晰的分组格式
+        const groupLines = (value) => String(value || '').split('\n').filter((line) => /^[^：:\n]{1,12}[：:]\s*\S/.test(line)).length
+        if (groupLines(optimized.skills) >= 2 && groupLines(parsed.skills) < groupLines(optimized.skills)) {
+          parsed.skills = optimized.skills
+          fixed = fixed.replace(/^[ \t]*专业技能[：:][\s\S]*?(?=^[ \t]*(?:项目经历|工作或实习经历|自我评价|联系方式)[：:]|$)/m, `专业技能：\n${optimized.skills}\n`)
+        }
+        optimized = optimizeResumeText({ ...optimized, ...parsed })
+        optimizedText = fixed.slice(0, 8000)
+        remoteNote = '已由 AI 模型扩写润色，未新增任何数字；补写的参考内容请按真实情况核对修改。'
+      }
+    } catch { /* 远程润色失败时保留本地优化结果 */ }
+  }
+  const lines = [heading, '', optimizedText]
+  if (remoteNote) lines.push('', `优化说明：${remoteNote}`)
+  else if (filledParts.length || refillLabels.length) {
+    const parts = [...new Set([...(refillLabels.length ? refillLabels : []), ...filledParts])]
+    lines.push('', `优化说明：${parts.join('、')} 已按求职意向补写参考内容，请按你的真实情况核对修改。`)
+  }
+  if (extraNote) lines.push(extraNote)
+  return { optimized, lines }
+}
+
 // 优化用户填写的简历内容：解析 9 项信息 → 本地扩写优化 → 可选远程扩写润色（校验不新增数字）→ 只输出优化后的文字。
 // 内容过短时扩写成完整句子；用户写「暂无/没写」的字段按求职意向与专业方向补写参考内容。
 export async function resumeOptimizeContent(ctx) {
@@ -356,47 +421,109 @@ export async function resumeOptimizeContent(ctx) {
   if (countResumeFields(info) < 2 && !hasContent(info)) {
     return templateReply('没有识别到可优化的简历内容。请按下面的 9 项模板填写真实信息后再发送。')
   }
-  const originalText = formatResumeFields(info)
-  const filledParts = generatedResumeParts(info)
-  let optimized = optimizeResumeText(info)
-  let optimizedText = formatResumeFields(optimized)
-  let remoteNote = ''
-  if (isRemoteReady(ctx.aiSettings)) {
-    try {
-      const prompt = [
-        '你是专业的简历文字优化助手。请把用户填写的 9 项简历内容扩写润色得更充实、更专业：经历描述要展开成 2–4 条完整句子，突出个人行动、方法与可核实的结果；自我评价扩写为 100–160 字的完整段落；教育背景可补充主修课程；技能按类别整理。',
-        '用户写「暂无」「没有」或留空的字段，请结合求职意向与专业方向补写一份合理、通用的参考内容（例如课程设计项目、校内实训、常见技能组合与主修课程），让简历看起来完整，用户可在此基础上修改。',
-        '严格要求：保留用户原文中的所有数字并原样输出；补写内容不得出现任何具体数字（如百分比、金额、人数、时间年限），不得编造真实公司名、学校名、奖项或证书；内容必须与求职意向匹配。',
-        '保持「姓名：」「年龄：」「求职意向：」「教育背景：」「专业技能：」「项目经历：」「工作或实习经历：」「自我评价：」「联系方式：」这 9 个标签格式，只输出优化后的简历文字，不要额外解释。',
-        '',
-        optimizedText,
-      ].join('\n')
-      const polished = await chatRemote(ctx.aiSettings, [
-        { role: 'system', content: '你是简历文字扩写润色助手。把内容写充实、专业，可为空白字段补写通用参考内容，但不得新增任何数字，也不编造真实公司名、学校名或奖项。只输出 9 项标签格式的简历文字。' },
-        { role: 'user', content: prompt },
-      ], { temperature: 0.45, timeout: 30000, signal: ctx.signal })
-      const cleaned = String(polished || '').trim()
-      const parsed = parseResumeFields(cleaned)
-      const allowed = new Set(numbersIn(originalText))
-      const newNumbers = numbersIn(cleaned).filter((n) => !allowed.has(n))
-      const complete = countResumeFields(parsed) >= 6 && ['name', 'intent', 'education', 'skills', 'projectsRaw', 'workRaw', 'selfEval'].filter((key) => String(parsed[key] || '').trim().length >= 12).length >= 5
-      if (cleaned && complete && newNumbers.length === 0 && cleaned.length >= optimizedText.length * 0.8) {
-        optimized = optimizeResumeText({ ...optimized, ...parsed })
-        optimizedText = cleaned.slice(0, 8000)
-        remoteNote = '已由 AI 模型扩写润色，未新增任何数字；补写的参考内容请按真实情况核对修改。'
-      }
-    } catch { /* 远程润色失败时保留本地优化结果 */ }
-  }
-  const lines = [
-    '已优化你的简历文字（可直接复制到下载好的模板中）：',
-    '',
-    optimizedText,
-  ]
-  if (remoteNote) lines.push('', `优化说明：${remoteNote}`)
-  else if (filledParts.length) lines.push('', `优化说明：内容偏少的部分（${filledParts.join('、')}）已按求职意向补写参考内容，请按你的真实情况核对修改。`)
+  const { optimized, lines } = await optimizePipeline(ctx, info)
   return {
     messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: lines.join('\n') }],
     contextPatch: { resumeInfo: optimized, ...(optimized.intent ? { role: optimized.intent } : {}) },
+  }
+}
+
+// 检测「补写/重写某个字段」的指令：如「帮我补写项目经历」「工作经历没写，帮我写一段」「重写自我评价」
+const REFILL_FIELDS = [
+  ['projectsRaw', /项目经历|项目经验|项目/],
+  ['workRaw', /工作或实习经历|工作经历|实习经历|实习经验|工作经验/],
+  ['skills', /专业技能|技能/],
+  ['selfEval', /自我评价|个人评价/],
+]
+const REFILL_VERB = /(?:补写|补充|补全|重写|重写一下|写一段|写一份|帮我写|生成|没有|没写|空白|暂无|空着|不会写|不知道怎么写|帮我编|帮我拟)/
+export function refillFieldsFrom(message = '') {
+  const text = String(message || '')
+  if (!REFILL_VERB.test(text)) return []
+  return REFILL_FIELDS.filter(([, re]) => re.test(text)).map(([key]) => key)
+}
+
+// 当前会话简历信息（含年龄，便于重写时保留 9 项中的年龄字段）。
+function taskResumeInfo(ctx) {
+  const source = ctx.task?.context?.resumeInfo || {}
+  const info = editableInfo(source)
+  if (typeof source.age === 'string' && source.age.trim()) info.age = source.age.trim()
+  return info
+}
+
+// 扩写补写技能：对当前 9 项简历文字做「更充实」的扩写，或按指令重写/补写指定字段（项目/工作/技能/自我评价）。
+export async function resumeExpand(ctx) {
+  const info = taskResumeInfo(ctx)
+  if (!hasContent(info)) {
+    return { messages: [
+      templateMessage('还没有可扩写的简历内容。请先填写下面的 9 项简历模板并发给我，或上传简历文件，我会把内容扩写得更充实。'),
+    ] }
+  }
+  const message = String(ctx.message || '').trim()
+  const refill = refillFieldsFrom(message)
+  // 「内容太少/字数太少/写详细一点」等未指定字段时，重写所有偏少的字段
+  const sparse = generatedResumeParts(info).map((label) => REFILL_FIELDS.find(([, re]) => re.test(label))?.[0]).filter(Boolean)
+  const targets = refill.length ? refill : (/字数|太少|太短|太简单|太简略|不丰富|不够|详细|丰富|充实|扩充|扩写/.test(message) ? sparse : [])
+  const { optimized, lines } = await optimizePipeline(ctx, info, {
+    refill: targets,
+    heading: targets.length ? `已为你扩写补写以下内容：${targets.map((key) => FIELD_LABELS[key] || key).join('、')}（可直接复制到下载好的模板中）：` : '已扩写你的简历文字（可直接复制到下载好的模板中）：',
+  })
+  return {
+    messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: lines.join('\n') }],
+    contextPatch: { resumeInfo: optimized, ...(optimized.intent ? { role: optimized.intent } : {}) },
+  }
+}
+
+// 从指令中提取目标岗位，如「按 Java 开发工程师岗位定制简历」
+export function roleFromResumeMessage(message = '', info = {}) {
+  const text = String(message || '')
+  const patterns = [
+    /(?:按|针对|面向|按照|根据)\s*[「“"]?([^「」“”"，,。；;\n]{2,24}?)[」”"]?\s*(?:岗位|职位|方向|的岗位)?\s*(?:来)?(?:定制|优化|调整|改写|修改|重写|润色)/,
+    /(?:应聘|求职意向|目标岗位|想投|投递)\s*[：:]?\s*[「“"]?([^「」“”"，,。；;\n]{2,24}?)[」”"]?\s*(?:岗位|职位|方向)?\s*(?:来)?(?:定制|优化|调整|改写|修改|重写|润色|的简历)?$/,
+    /(?:定制|优化|改写|重写|润色).{0,8}(?:成|为|到)\s*[「“"]?([^「」“”"，,。；;\n]{2,24}?)[」”"]?\s*(?:岗位|职位|方向)/,
+  ]
+  for (const re of patterns) {
+    const match = text.match(re)
+    if (match?.[1]) {
+      const role = match[1].replace(/^(?:这个|该|一份|我的|简历|求职意向为?)/, '').trim()
+      if (role && !/^(?:简历|当前|现有|我的|一下)$/.test(role)) return role.slice(0, 24)
+    }
+  }
+  return info.intent || ''
+}
+
+// 按岗位定制技能：把当前简历文字针对目标岗位调整求职意向、技能顺序与自我评价方向，并输出优化后的文字。
+export async function resumeTailor(ctx) {
+  const info = taskResumeInfo(ctx)
+  const message = String(ctx.message || '').trim()
+  // 只有消息里明确给出目标岗位时才定制；未指明岗位时不要悄悄沿用旧求职意向。
+  const explicit = roleFromResumeMessage(message, {})
+  const role = explicit || (/定制|按岗位|岗位定制/.test(message) && !/针对|按照|根据/.test(message) ? '' : (info.intent || ''))
+  if (!role) {
+    return { messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: '请告诉我要定制的目标岗位，例如：「按 Java 开发工程师岗位定制我的简历」或「针对前端工程师优化简历」。', payload: { needsInput: true } }] }
+  }
+  if (!hasContent(info)) {
+    return { messages: [
+      templateMessage(`还没有可定制的简历内容。请先填写下面的 9 项简历模板并发给我，我会按「${role}」岗位为你优化简历文字。`),
+    ] }
+  }
+  const tailored = { ...info, intent: role }
+  // 若原经历/技能只是系统补写的参考内容，换岗位时一并按新方向重写，避免物联网项目配后端岗位。
+  const refill = []
+  if (isReferenceContent(info.projectsRaw)) refill.push('projectsRaw')
+  if (isReferenceContent(info.workRaw)) refill.push('workRaw')
+  if (isReferenceContent(info.skills) || /^专业基础[：:]/m.test(info.skills || '')) refill.push('skills')
+  if (isReferenceContent(info.selfEval) || /求职方向为/.test(info.selfEval || '')) refill.push('selfEval')
+  const { optimized, lines } = await optimizePipeline(ctx, tailored, {
+    refill,
+    roleNote: `目标岗位为「${role}」。请把求职意向改为该岗位，技能按与该岗位的相关度排序并突出岗位关键词，项目与工作经历侧重体现与该岗位相关的能力，自我评价围绕该岗位撰写。`,
+    heading: `已按「${role}」岗位定制你的简历文字（可直接复制到下载好的模板中）：`,
+  })
+  const quality = checkResumeQuality(optimized, { jdText: ctx.task?.context?.jdText })
+  const missing = (quality.issues || []).filter((item) => item.id === 'jd' || item.id === 'quantify' || item.id === 'action').map((item) => item.detail)
+  const note = missing.length ? `\n\n岗位适配提示：${missing.slice(0, 2).join('；')}` : ''
+  return {
+    messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: lines.join('\n') + note }],
+    contextPatch: { resumeInfo: optimized, role },
   }
 }
 

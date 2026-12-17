@@ -2,12 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { AGENTS, QA_AGENT, getAgent, getSkill } from '../src/lib/agents/registry.js'
 import { routeMessage, resolveAgentSelection } from '../src/lib/agents/router.js'
-import { resumeQualityCheck, resumeFormat, resumeIntro, resumeVersionDiff } from '../src/lib/agents/resumeAdapter.js'
+import { resumeQualityCheck, resumeFormat, resumeIntro, resumeVersionDiff, resumeExpand, resumeTailor, refillFieldsFrom, roleFromResumeMessage } from '../src/lib/agents/resumeAdapter.js'
 import { interviewerEvaluate, interviewerPressure, interviewerPlan } from '../src/lib/agents/interviewerAdapter.js'
 import { coachStar, coachWeakness, coachTrend } from '../src/lib/agents/coachAdapter.js'
 import { jobParseJd, jobGap, jobGreeting } from '../src/lib/agents/jobAdapter.js'
 import { qaCode, qaCareer, qaSummarize } from '../src/lib/agents/qaAdapter.js'
 import { saveResumeVersion } from '../src/lib/resumeVersions.js'
+import { formatResumeFields, numbersIn } from '../src/lib/resumeText.js'
 import { upsertPracticeHistory, deletePracticeHistory } from '../src/lib/practiceHistory.js'
 
 const LOCAL = { provider: 'local' }
@@ -100,6 +101,56 @@ test('新技能在统一模式下由本地规则准确分派，不请求远程�
   assert.deepEqual(resolveAgentSelection('interviewer', '来一场压力面试'), { agentId: 'interviewer', skillId: 'interview.pressure' })
   assert.deepEqual(resolveAgentSelection('coach', '用 STAR 优化回答'), { agentId: 'coach', skillId: 'coach.star' })
   assert.deepEqual(resolveAgentSelection('job', '帮我写求职打招呼语'), { agentId: 'job', skillId: 'job.greeting' })
+})
+
+test('简历新技能：扩写补写与按岗位定制可路由、可执行且不新增数字', async (t) => {
+  useLocalStorage(t, memoryStorage())
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => { calls += 1; throw new Error('本地技能不应请求网络') })
+  const cases = [
+    ['帮我补写项目经历', 'resume', 'resume.expand'],
+    ['工作经历没写，帮我写一段', 'resume', 'resume.expand'],
+    ['字数太少了，帮我扩写', 'resume', 'resume.expand'],
+    ['重写自我评价', 'resume', 'resume.expand'],
+    ['按 Java 开发工程师岗位定制我的简历', 'resume', 'resume.tailor'],
+    ['针对前端工程师优化简历', 'resume', 'resume.tailor'],
+  ]
+  for (const [message, agentId, skillId] of cases) {
+    const route = await routeMessage({ message, aiSettings: LOCAL, unified: true, context: {} })
+    assert.deepEqual([route.agentId, route.skillId], [agentId, skillId], message)
+  }
+  assert.deepEqual(resolveAgentSelection('resume', '帮我补写项目经历'), { agentId: 'resume', skillId: 'resume.expand' })
+  assert.deepEqual(resolveAgentSelection('resume', '按产品经理岗位定制简历'), { agentId: 'resume', skillId: 'resume.tailor' })
+  assert.deepEqual(refillFieldsFrom('项目经历没写，帮我写一段'), ['projectsRaw'])
+  assert.deepEqual(refillFieldsFrom('重写自我评价'), ['selfEval'])
+  assert.equal(roleFromResumeMessage('按 Java 开发工程师岗位定制我的简历'), 'Java 开发工程师')
+  assert.equal(roleFromResumeMessage('针对前端工程师优化简历'), '前端工程师')
+
+  // 扩写补写：只重写指定字段，保留用户数字，其他字段保持不变
+  const sparse = { name: '林然', age: '23', intent: '物联网开发工程师', education: '福州软件职业技术学院', skills: '软件技术', projectsRaw: '暂无', workRaw: '某公司实习\n参与设备调试 12 次', selfEval: '表现良好', contactRaw: '13800138000' }
+  const expanded = await resumeExpand({ message: '帮我补写项目经历', aiSettings: LOCAL, task: { id: 'exp-1', context: { resumeInfo: sparse }, messages: [] }, taskScoped: true })
+  assert.match(expanded.messages[0].text, /已为你扩写补写以下内容：项目经历/)
+  assert.match(expanded.messages[0].text, /物联网环境监测系统/)
+  assert.match(expanded.contextPatch.resumeInfo.workRaw, /12 次/)
+  assert.deepEqual(numbersIn(expanded.messages[0].text), numbersIn(formatResumeFields(sparse)))
+  const rewritten = await resumeExpand({ message: '重写自我评价', aiSettings: LOCAL, task: { id: 'exp-2', context: { resumeInfo: sparse }, messages: [] }, taskScoped: true })
+  assert.match(rewritten.messages[0].text, /重写|自我评价/)
+  assert.ok(rewritten.contextPatch.resumeInfo.selfEval.length >= 100)
+  assert.doesNotMatch(rewritten.contextPatch.resumeInfo.selfEval, /表现良好/)
+  // 未提供简历时提示先填 9 项模板
+  const empty = await resumeExpand({ message: '帮我扩写简历', aiSettings: LOCAL, task: { id: 'exp-3', context: {}, messages: [] }, taskScoped: true })
+  assert.match(empty.messages[0].text, /还没有可扩写的简历内容/)
+
+  // 按岗位定制：求职意向改为目标岗位，并输出优化后的文字与适配提示
+  const tailored = await resumeTailor({ message: '按 Java 后端开发工程师岗位定制我的简历', aiSettings: LOCAL, task: { id: 'tailor-1', context: { resumeInfo: sparse }, messages: [] }, taskScoped: true })
+  assert.match(tailored.messages[0].text, /已按「Java 后端开发工程师」岗位定制/)
+  assert.match(tailored.messages[0].text, /求职意向：Java 后端开发工程师/)
+  assert.equal(tailored.contextPatch.resumeInfo.intent, 'Java 后端开发工程师')
+  assert.equal(tailored.contextPatch.role, 'Java 后端开发工程师')
+  assert.match(tailored.messages[0].text, /岗位适配提示|后端|接口/)
+  const noRole = await resumeTailor({ message: '帮我定制简历', aiSettings: LOCAL, task: { id: 'tailor-2', context: { resumeInfo: sparse }, messages: [] }, taskScoped: true })
+  assert.match(noRole.messages[0].text, /请告诉我要定制的目标岗位/)
+  assert.equal(calls, 0)
 })
 
 test('简历质量体检、排版整理、自我介绍与版本对比：本地可用且不编造事实', async (t) => {

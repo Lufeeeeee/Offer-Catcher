@@ -11,7 +11,9 @@ export const AGENTS = [
     description: '提供可预览挑选的简历模板库，并分析简历问题、把你填写的 9 项信息优化为更专业的简历文字',
     skills: [
       { id: 'resume.generate', label: '简历填写模板', mode: 'inline', exec: 'resumeTemplate', description: '输出 9 项简历填写模板（姓名、年龄、求职意向、教育背景、专业技能、项目经历、工作或实习经历、自我评价、联系方式），你填写后直接优化' },
-      { id: 'resume.optimize', label: '优化我的简历文字', mode: 'inline', exec: 'resumeOptimizeContent', description: '把你填写的 9 项信息优化为更专业的简历文字并输出，可复制到已下载的模板中' },
+      { id: 'resume.optimize', label: '优化我的简历文字', mode: 'inline', exec: 'resumeOptimizeContent', description: '把你填写的 9 项信息扩写优化为更专业、更充实的简历文字并输出，可复制到已下载的模板中' },
+      { id: 'resume.expand', label: '扩写补写简历内容', mode: 'inline', exec: 'resumeExpand', description: '内容太少或没写时，按求职意向扩写项目/工作经历、补写技能与自我评价，可指定重写某一项' },
+      { id: 'resume.tailor', label: '按岗位定制简历', mode: 'inline', exec: 'resumeTailor', description: '针对目标岗位调整求职意向、技能排序与经历侧重点，输出更匹配该岗位的简历文字' },
       { id: 'resume.templates', label: '简历模板库', mode: 'inline', exec: 'resumeTemplates', description: '进入模板库浏览预览 157 款简历模板（Word），挑选喜欢的版式后单独下载，简历由用户自己填写' },
       { id: 'resume.analyze', label: '分析当前简历', mode: 'inline', exec: 'resumeAnalyze', description: '只读审阅当前简历文字，指出阻碍面试的问题及改进建议' },
       { id: 'resume.modify', label: '润色提升简历文字', mode: 'inline', exec: 'resumeModify', description: '按你的要求润色、改写当前简历文字，提升表达与专业度（不替用户制作简历）' },

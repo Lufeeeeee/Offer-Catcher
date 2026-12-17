@@ -7,7 +7,7 @@ import WorkflowStrip from './WorkflowStrip.jsx'
 
 const MODE_SUGGESTIONS = {
   qa: ['再详细解释一下', '给一个实际例子', '帮我总结要点'],
-  resume: ['分析我的简历', '优化我的简历文字', '简历模板库', '简历质量体检'],
+  resume: ['分析我的简历', '优化我的简历文字', '帮我补写项目经历', '按目标岗位定制简历'],
   interviewer: ['开始完整模拟面试', '给我出一道新题', '要一点提示'],
   coach: ['复盘最近练习', '根据上次面试给我改进建议', '查看完整报告'],
   job: ['岗位匹配分析', '模拟招聘官筛选', '能力差距分析'],
@@ -23,7 +23,7 @@ function suggestionsFor(messages, busy, mode) {
   if (last.kind === 'resume-preview' || last.kind === 'document' || last.kind === 'file-change') {
     return ['帮我模拟面试', '我适合什么岗位', '分析我的简历', '简历质量体检']
   }
-  if (last.kind === 'resume-templates') return ['生成简历模板', '优化我的简历文字', '我的简历']
+  if (last.kind === 'resume-templates') return ['生成简历模板', '优化我的简历文字', '帮我补写项目经历', '我的简历']
   if (last.kind === 'job-match') return ['根据差距修改简历', '开始模拟面试', '模拟招聘官筛选']
   if (last.kind === 'recruiter-screen') return ['根据面试结果修改简历', '开始模拟面试']
   if (last.kind === 'coach-summary') return ['根据面试结果修改简历', '再来一场模拟面试', '复盘最近练习']

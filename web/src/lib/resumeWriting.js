@@ -324,9 +324,8 @@ export function expandEducationText(rawEducation, { domain, majorHint = '', age 
   const head = parts.join(' · ')
   const rest = lines.slice(1).filter((line) => !/^主修课程/.test(line))
   const existingCourses = lines.filter((line) => /^主修课程/.test(line))
-  const out = [head, ...rest]
-  if (existingCourses.length) out.push(...existingCourses)
-  else out.push(`主修课程：${template.courses}`)
+  // 主修课程紧跟在学校行之后，其余补充说明排在后面
+  const out = [head, ...(existingCourses.length ? existingCourses : [`主修课程：${template.courses}`]), ...rest]
   return out.join('\n')
 }
 
@@ -379,4 +378,15 @@ export function missingResumeParts(info = {}) {
 
 export function normalizeResumeIntent(intent) {
   return normalizeIntent(intent || '')
+}
+
+// 判断文本是否只是系统按方向补写的参考内容（用户尚未替换为真实经历）
+const REFERENCE_TITLES = [
+  '物联网环境监测系统', '校园服务 Web 应用', '信息管理系统后端服务', '校园服务系统功能测试', '校园数据统计分析',
+  '校园活动视觉与界面设计', '校园活动策划与执行', '软件技术综合实践项目',
+  '校内软件技术实训', '前端开发实训', '后端开发实训', '软件测试实训', '数据分析实训', '设计实践实训', '校内实践实训',
+]
+export function isReferenceContent(text = '') {
+  const value = String(text || '')
+  return REFERENCE_TITLES.some((title) => value.includes(title))
 }

@@ -61,7 +61,7 @@ export const MODE_ACTIONS = {
   auto: [],
   // AI 问答是统一入口：专业 Agent 与通用问答都在这里，由 AI 调度按意图分派。
   qa: [
-    { id: 'qa-resume', tone: 'resume', label: '简历助手', description: '预览挑选模板、优化简历文字', icon: 'FileText', action: 'ask', prompt: '生成简历模板' },
+    { id: 'qa-resume', tone: 'resume', label: '简历助手', description: '预览挑选模板、扩写优化简历文字', icon: 'FileText', action: 'ask', prompt: '生成简历模板' },
     { id: 'qa-interview', tone: 'interviewer', label: '模拟面试', description: '开始真实面试', icon: 'Briefcase', action: 'ask', prompt: '开始模拟面试' },
     { id: 'qa-job', tone: 'job', label: '岗位分析', description: '分析岗位要求与匹配度', icon: 'Target', action: 'ask', prompt: '帮我分析岗位匹配度' },
     { id: 'qa-coach', tone: 'coach', label: '面试复盘', description: '找出提升方向', icon: 'BarChart3', action: 'ask', prompt: '复盘最近练习' },
@@ -72,8 +72,10 @@ export const MODE_ACTIONS = {
   resume: [
     { id: 'resume-template', label: '简历填写模板', description: '输出 9 项模板，填写后优化成专业文字', icon: 'FilePlus2', action: 'ask', prompt: '生成简历模板' },
     { id: 'resume-library', label: '简历模板库', description: '预览挑选 Word 模板，下载后自己填写', icon: 'LayoutTemplate', action: 'ask', prompt: '简历模板库' },
-    { id: 'resume-analyze', label: '简历诊断', description: '检查阻碍面试的问题', icon: 'FileSearch', action: 'resume-analyze', prompt: '分析我的简历' },
-    { id: 'resume-optimize', label: '优化简历文字', description: '把填写的内容润色成专业简历文字', icon: 'Wand2', action: 'ask', prompt: '优化我的简历文字' },
+    { id: 'resume-optimize', label: '优化简历文字', description: '把填写的内容扩写润色成专业简历文字', icon: 'Wand2', action: 'ask', prompt: '优化我的简历文字' },
+    { id: 'resume-expand', label: '扩写补写内容', description: '内容太少或没写，按求职意向补写经历与技能', icon: 'PenLine', action: 'ask', prompt: '帮我补写项目经历' },
+    { id: 'resume-tailor', label: '按岗位定制', description: '针对目标岗位调整意向、技能与经历侧重点', icon: 'Target', action: 'ask', prompt: '按目标岗位定制我的简历' },
+    { id: 'resume-analyze', label: '简历诊断', description: '检查简历问题与改进方向', icon: 'FileSearch', action: 'resume-analyze', prompt: '分析我的简历' },
   ],
   interviewer: [
     { id: 'interview-full', label: '开始完整面试', description: '选择岗位与难度，进入语音模拟面试', icon: 'MessageSquareText', action: 'interview-full' },

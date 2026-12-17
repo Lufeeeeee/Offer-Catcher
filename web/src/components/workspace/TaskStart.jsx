@@ -1,7 +1,7 @@
-import { BarChart3, Briefcase, Code2, Compass, FilePlus2, FileSearch, FileText, Flame, History, Lightbulb, MessageSquareText, NotebookPen, ShieldCheck, Sparkles, Target, Upload, Wand2, Zap } from 'lucide-react'
+import { BarChart3, Briefcase, Code2, Compass, FilePlus2, FileSearch, FileText, Flame, History, LayoutTemplate, Lightbulb, MessageSquareText, NotebookPen, PenLine, ShieldCheck, Sparkles, Target, Upload, Wand2, Zap } from 'lucide-react'
 import { modeConfig, welcomeActions } from '../../lib/workspaceModes.js'
 
-const ICONS = { FileText, Briefcase, BarChart3, Target, Zap, Code2, Compass, FilePlus2, Upload, FileSearch, Wand2, MessageSquareText, Flame, ShieldCheck, NotebookPen, Lightbulb, History, Sparkles }
+const ICONS = { FileText, Briefcase, BarChart3, Target, Zap, Code2, Compass, FilePlus2, Upload, FileSearch, Wand2, MessageSquareText, Flame, ShieldCheck, NotebookPen, Lightbulb, History, Sparkles, LayoutTemplate, PenLine }
 
 function WelcomeEmblem({ mode }) {
   const Icon = ICONS[modeConfig(mode).icon] || Sparkles

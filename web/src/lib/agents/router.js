@@ -16,6 +16,10 @@ const resumeGenerateIntent = /(?:生成|制作|新建|起草|写一份|做一份
 const resumeOptimizeIntent = /(?:优化|润色|改写|完善|整理).{0,12}(?:简历内容|简历文字|简历|这段经历|我的经历|项目经历|工作经历|实习经历|教育背景|自我评价|技能)|(?:帮我|请).{0,4}优化(?:一下)?(?:我的)?(?:简历|经历|内容)|(?:优化|润色)这段/
 const resumeTemplatesIntent = /(?:简历)?模板库|下载.{0,6}(?:简历)?模板|(?:选择|挑选|看看|推荐|查看|有哪些|换个|换一个|换|选择).{0,6}简历模板|简历模板(?:库|推荐|选择|列表|下载)|选.{0,4}模板|换模板|换个模板|模板推荐/
 const resumeHistoryIntent = /(?:历史简历|以前的简历|简历库|我的简历记录|简历记录|已保存的简历)|^(?:我的简历|查看我的简历|打开我的简历)[。！!？?\s]*$/
+// 按岗位定制：明确提到目标岗位 + 定制/针对/按…优化
+const resumeTailorIntent = /(?:(?:按|针对|面向|按照|根据)\s*[「“"]?[^「」“”"，,。；;\n]{2,24}?[」”"]?\s*(?:岗位|职位|方向)?\s*(?:来)?(?:定制|优化|调整|改写|修改|重写|润色).{0,6}简历|(?:定制|优化|改写|重写|润色).{0,8}简历.{0,8}(?:成|为|到|针对|面向)\s*[「“"]?[^「」“”"，,。；;\n]{2,24}?[」”"]?\s*(?:岗位|职位|方向)|简历.{0,6}按.{0,16}(?:岗位|职位).{0,4}(?:定制|优化|调整)|按岗位(?:定制|优化)简历|岗位定制简历|定制.{0,4}简历.{0,10}(?:目标岗位|岗位|职位)|(?:定制|优化|改写|重写|润色).{0,6}简历.{0,6}(?:岗位|职位)\s*[：:]\s*[^，,。；;\n]{2,24})/
+// 扩写补写：字数太少/内容太少/没写/暂无/补写/重写某一项（「简历模板」中的「简历」二字不算）
+const resumeExpandIntent = /(?:字数|内容|经历|自我评价|技能).{0,4}(?:太少|太短|太简单|太简略|不够|不丰富)|(?:写得太?少|写得不够|多写一点|多写点|写详细一点|写长一点|扩充一下|扩写|丰富一下|充实一下)|(?:帮我)?(?:补写|补充|补全|重写|重新写|写一段|写一份).{0,10}(?:项目经历|项目经验|工作经历|工作或实习经历|实习经历|专业技能|技能|自我评价|个人评价|经历|内容)|(?:项目经历|项目经验|工作经历|实习经历|专业技能|自我评价).{0,6}(?:没写|没有写|空着|空白|暂无|不会写|不知道怎么写|帮我写|帮我补|帮我重写)|(?:没有|没写|暂无|空着)(?:项目|实习|工作)?经历.{0,8}(?:帮我|怎么|不会|不知道)|帮我.{0,4}(?:补写|补充|补全|重写)(?:一下)?(?:我的)?简历/
 const isResumeFields = (text) => {
   const value = String(text || '')
   return isResumeIntakeMessage(value) || countResumeFields(parseResumeFields(value)) >= 3 || (value.length > 30 && /(?:姓名|求职意向|教育背景|专业技能|项目经历)[：:]/.test(value))
@@ -85,13 +89,20 @@ function classifyLocally(message, context) {
   if (negation.test(message)) return basicRoute()
 
   if (fromInterviewResume.test(message)) return skillRoute('resume.fromInterview', '识别到结合复盘优化简历')
+  if (resumeTailorIntent.test(message) && !resumeTemplatesIntent.test(message)) return skillRoute('resume.tailor', '识别到按岗位定制简历')
   if (jobPrepare.test(message)) return skillRoute('job.prepare', '识别到一键求职准备')
   if (jobScreen.test(message)) return skillRoute('job.screen', '识别到模拟招聘官筛选')
+
+  // 扩写补写：对当前简历要求「内容太少/补写某项/重写某项」时命中；若同时提到「模板」或只是「优化/润色简历」则交给原有分支。
+  const mentionsTemplate = /模板/.test(message)
+  if (resumeExpandIntent.test(message) && !mentionsTemplate && !isResumeFields(message) && !(resumeOptimizeIntent.test(message) && !/(?:补写|补充|补全|重写|重新写|没写|暂无|空着|太少|太短|扩写|写详细|多写)/.test(message))) {
+    return skillRoute('resume.expand', '识别到扩写补写简历内容')
+  }
 
   // 简历 Agent：模板 / 优化填写内容 / 模板库下载 / 我的简历。
   // 若同时包含面试等其它任务（如「生成简历，再开始模拟面试」），交给基础识别澄清，不擅自选一个执行。
   const resumeIntentHits = [
-    resumeTemplatesIntent.test(message) ? 'resume.templates' : '',
+    resumeTemplatesIntent.test(message) && !resumeGenerateIntent.test(message) ? 'resume.templates' : '',
     resumeHistoryIntent.test(message) ? 'resume.history' : '',
     resumeOptimizeIntent.test(message) ? 'resume.optimize' : '',
     resumeGenerateIntent.test(message) ? 'resume.generate' : '',
@@ -190,7 +201,9 @@ export function resolveAgentSelection(agentId, message = '', context = {}) {
   if (agentId === 'qa') return pick('qa.chat')
   if (agentId === 'resume') {
     if (fromInterviewResume.test(text)) return pick('resume.fromInterview')
+    if (resumeTailorIntent.test(text) && !resumeTemplatesIntent.test(text)) return pick('resume.tailor')
     if (isResumeFields(text)) return pick('resume.optimize')
+    if (resumeExpandIntent.test(text) && !/模板/.test(text)) return pick('resume.expand')
     if (resumeTemplatesIntent.test(text)) return pick('resume.templates')
     if (resumeHistoryIntent.test(text)) return pick('resume.history')
     if (resumeOptimizeIntent.test(text)) return pick('resume.optimize')
