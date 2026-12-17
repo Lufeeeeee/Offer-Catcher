@@ -334,6 +334,7 @@ export function createNativeSpeechPlayer(plugin, timers = globalThis) {
     return new Promise((resolve) => {
       const utteranceId = `oc-${Date.now()}-${++counter}`
       let startTimer, endTimer
+      const timedOut = () => { if (current === playback) stop('unavailable') }
       const playback = { finish: (result) => {
         if (current !== playback) return
         current = null
@@ -347,13 +348,16 @@ export function createNativeSpeechPlayer(plugin, timers = globalThis) {
       listen('speakStart', (data) => {
         if (current !== playback || data?.utteranceId !== utteranceId) return
         timers.clearTimeout(startTimer)
+        // 真正开始朗读后再启动看门狗：长文本按字数估算最长时间，防止系统漏发 speakDone 时状态卡住。
+        const spokenRate = Math.max(.5, prosody.rate)
+        endTimer = timers.setTimeout(timedOut, Math.min(90_000, text.length * 420 / spokenRate + 12_000))
         onActivity?.('playing')
       })
       listen('speakDone', (data) => { if (current === playback && data?.utteranceId === utteranceId) playback.finish('ended') })
       listen('speakError', (data) => { if (current === playback && data?.utteranceId === utteranceId) playback.finish('unavailable') })
-      const timedOut = () => { if (current === playback) stop('unavailable') }
-      startTimer = timers.setTimeout(timedOut, 5000)
-      endTimer = timers.setTimeout(timedOut, Math.min(60_000, text.length * 350 / Math.max(.5, rate) + 8000))
+      // 首次朗读时安卓系统 TTS 引擎冷启动可能要几秒，等待开始的时间留足，避免第一题被误判为不可用而取消。
+      startTimer = timers.setTimeout(timedOut, 15000)
+      endTimer = null
       onActivity?.('starting')
       try {
         Promise.resolve(plugin.speak({

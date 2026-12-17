@@ -3,11 +3,14 @@ package com.offercatcher.app;
 import android.Manifest;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -17,7 +20,9 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * 原生语音插件：为 Android WebView 提供语音识别（SpeechRecognizer）与语音朗读（TextToSpeech）。
@@ -32,7 +37,11 @@ import java.util.Locale;
 public class SpeechPlugin extends Plugin implements RecognitionListener {
     private SpeechRecognizer recognizer;
     private TextToSpeech tts;
+    private Handler mainHandler;
     private boolean ttsReady = false;
+    private boolean ttsFailed = false;
+    private int ttsInitAttempts = 0;
+    private int ttsGeneration = 0;
     private String pendingText = null;
     private String pendingUtteranceId = null;
     private float pendingRate = 1f;
@@ -45,46 +54,124 @@ public class SpeechPlugin extends Plugin implements RecognitionListener {
 
     @Override
     public void load() {
-        getActivity().runOnUiThread(() -> {
-            try {
-                tts = new TextToSpeech(getContext(), status -> {
-                    if (status == TextToSpeech.SUCCESS && tts != null) {
-                        tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
-                        selectVoice("female");
-                        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                            @Override
-                            public void onStart(String utteranceId) {
-                                JSObject data = new JSObject();
-                                data.put("utteranceId", utteranceId);
-                                notifyListeners("speakStart", data);
-                            }
+        mainHandler = new Handler(Looper.getMainLooper());
+        mainHandler.post(this::initTts);
+    }
 
-                            @Override
-                            public void onDone(String utteranceId) {
-                                JSObject data = new JSObject();
-                                data.put("utteranceId", utteranceId);
-                                notifyListeners("speakDone", data);
-                            }
-
-                            @Override
-                            public void onError(String utteranceId) {
-                                JSObject data = new JSObject();
-                                data.put("utteranceId", utteranceId);
-                                notifyListeners("speakError", data);
-                            }
-                        });
-                        ttsReady = true;
-                        if (pendingText != null) {
-                            if (!pendingGender.equals(selectedGender)) selectVoice(pendingGender);
-                            speakInternal(pendingText, pendingUtteranceId, pendingRate, pendingPitch, pendingVolume);
-                            pendingText = null;
-                        }
-                    }
-                });
-            } catch (Exception ignored) {
-                ttsReady = false;
+    // 初始化系统 TTS。部分机型初始化回调可能早于构造函数赋值，统一 post 到主线程后再处理；
+    // 首次失败时重试一次（引擎可能尚未就绪），仍失败才向前端回报错误，避免前端一直等待。
+    private void initTts() {
+        if (ttsInitAttempts >= 3) {
+            ttsFailed = true;
+            ttsReady = false;
+            flushPendingError();
+            return;
+        }
+        ttsInitAttempts++;
+        final int generation = ++ttsGeneration;
+        try {
+            if (tts != null) {
+                try {
+                    tts.shutdown();
+                } catch (Exception ignored) {}
+                tts = null;
             }
-        });
+            ttsReady = false;
+            tts = new TextToSpeech(getContext().getApplicationContext(), status -> {
+                if (mainHandler != null) mainHandler.post(() -> onTtsInit(status, generation));
+            });
+        } catch (Exception error) {
+            tts = null;
+            ttsFailed = true;
+            flushPendingError();
+        }
+    }
+
+    private void onTtsInit(int status, int generation) {
+        if (generation != ttsGeneration) return;
+        if (status != TextToSpeech.SUCCESS || tts == null) {
+            initTts();
+            return;
+        }
+        ttsFailed = false;
+        applyChineseLanguage();
+        try {
+            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override
+                public void onStart(String utteranceId) {
+                    emitSpeech("speakStart", utteranceId);
+                }
+
+                @Override
+                public void onDone(String utteranceId) {
+                    emitSpeech("speakDone", utteranceId);
+                }
+
+                @Override
+                public void onError(String utteranceId) {
+                    emitSpeech("speakError", utteranceId);
+                }
+
+                @Override
+                public void onError(String utteranceId, int errorCode) {
+                    emitSpeech("speakError", utteranceId);
+                }
+
+                @Override
+                public void onStop(String utteranceId, boolean interrupted) {
+                    // 停止由 JS 侧 stopSpeaking 结算，这里不重复上报。
+                }
+            });
+        } catch (Exception ignored) {}
+        ttsReady = true;
+        selectVoice(pendingText != null ? pendingGender : selectedGender);
+        if (pendingText != null) {
+            String text = pendingText;
+            String utteranceId = pendingUtteranceId;
+            float rate = pendingRate;
+            float pitch = pendingPitch;
+            float volume = pendingVolume;
+            pendingText = null;
+            speakInternal(text, utteranceId, rate, pitch, volume);
+        }
+    }
+
+    private void emitSpeech(String event, String utteranceId) {
+        JSObject data = new JSObject();
+        data.put("utteranceId", utteranceId);
+        // TTS 回调在系统 binder 线程触发；经桥的任务线程派发，与 addListener/removeListener 串行，避免并发修改监听器列表。
+        Runnable notify = () -> notifyListeners(event, data);
+        if (bridge != null) {
+            try {
+                bridge.execute(notify);
+                return;
+            } catch (Exception ignored) {}
+        }
+        notify.run();
+    }
+
+    private void flushPendingError() {
+        if (pendingText == null) return;
+        String utteranceId = pendingUtteranceId;
+        pendingText = null;
+        pendingUtteranceId = null;
+        emitSpeech("speakError", utteranceId);
+    }
+
+    private boolean applyChineseLanguage() {
+        if (tts == null) return false;
+        try {
+            int result = tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                result = tts.setLanguage(Locale.CHINESE);
+            }
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                result = tts.setLanguage(Locale.CHINA);
+            }
+            return result >= TextToSpeech.LANG_AVAILABLE;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     @PluginMethod
@@ -100,7 +187,8 @@ public class SpeechPlugin extends Plugin implements RecognitionListener {
         float volume = clamp(call.getFloat("volume", 1f), 0f, 1f);
         String gender = "male".equals(call.getString("gender", "female")) ? "male" : "female";
         call.resolve();
-        getActivity().runOnUiThread(() -> {
+        if (mainHandler == null) mainHandler = new Handler(Looper.getMainLooper());
+        mainHandler.post(() -> {
             if (ttsReady && tts != null) {
                 if (!gender.equals(selectedGender)) selectVoice(gender);
                 speakInternal(text, utteranceId, rate, pitch, volume);
@@ -111,40 +199,54 @@ public class SpeechPlugin extends Plugin implements RecognitionListener {
                 pendingPitch = pitch;
                 pendingVolume = volume;
                 pendingGender = gender;
+                if (ttsFailed) {
+                    // 上次初始化失败：再尝试一次，仍失败会通过 flushPendingError 通知前端。
+                    ttsFailed = false;
+                    ttsInitAttempts = 0;
+                    initTts();
+                }
             }
         });
     }
 
-    // 按性别从系统中文音色中挑选：优先名字带性别标识的高质量音色，否则用默认音色配合音高区分。
+    // 按性别从系统中文音色中挑选：优先本地离线音色（网络音色在无网或受限时不会出声），
+    // 名字带性别标识的高质量音色优先，否则用默认音色配合音高区分。
     private void selectVoice(String gender) {
-        selectedGender = gender;
+        selectedGender = "male".equals(gender) ? "male" : "female";
         try {
             if (tts == null) return;
-            java.util.Set<android.speech.tts.Voice> voices = tts.getVoices();
-            if (voices == null) return;
-            java.util.List<android.speech.tts.Voice> zh = new java.util.ArrayList<>();
-            for (android.speech.tts.Voice v : voices) {
+            Set<Voice> voices = tts.getVoices();
+            if (voices == null || voices.isEmpty()) return;
+            List<Voice> zh = new ArrayList<>();
+            List<Voice> zhOffline = new ArrayList<>();
+            for (Voice v : voices) {
                 Locale loc = v.getLocale();
-                if (loc != null && loc.getLanguage().equalsIgnoreCase("zh")) zh.add(v);
+                if (loc == null || !loc.getLanguage().equalsIgnoreCase("zh")) continue;
+                zh.add(v);
+                if (!v.isNetworkConnectionRequired()) zhOffline.add(v);
             }
-            if (zh.isEmpty()) return;
-            boolean wantMale = "male".equals(gender);
+            List<Voice> pool = zhOffline.isEmpty() ? zh : zhOffline;
+            if (pool.isEmpty()) return;
+            boolean wantMale = "male".equals(selectedGender);
             java.util.regex.Pattern maleRe = java.util.regex.Pattern.compile("(kangkang|yunxi|yunyang|yunjian|yunfeng|yunye|yunhao|yunze|male|男|康康|云希|云扬|云健|云枫|云野)", java.util.regex.Pattern.CASE_INSENSITIVE);
             java.util.regex.Pattern femaleRe = java.util.regex.Pattern.compile("(huihui|xiaoxiao|xiaoyi|yaoyao|yunxia|xiaohan|xiaomeng|xiaomo|xiaoqiu|xiaorui|xiaoshuang|xiaoxuan|xiaoyan|xiaoyou|xiaozhen|tingting|meijia|female|女|晓晓|晓伊|慧慧|瑶瑶|婷婷)", java.util.regex.Pattern.CASE_INSENSITIVE);
-            android.speech.tts.Voice best = null;
+            Voice best = null;
             int bestScore = Integer.MIN_VALUE;
-            for (android.speech.tts.Voice v : zh) {
+            for (Voice v : pool) {
                 String name = (v.getName() == null ? "" : v.getName()) + " " + (v.getFeatures() == null ? "" : v.getFeatures().toString());
                 boolean female = femaleRe.matcher(name).find();
                 boolean male = maleRe.matcher(name).find();
                 int score = 0;
                 if (wantMale) { if (male && !female) score += 10; else if (female && !male) score -= 10; }
                 else { if (female && !male) score += 10; else if (male && !female) score -= 10; }
-                if (v.getQuality() >= android.speech.tts.Voice.QUALITY_HIGH) score += 3;
+                if (v.getQuality() >= Voice.QUALITY_HIGH) score += 3;
                 if ("CN".equalsIgnoreCase(v.getLocale().getCountry())) score += 2;
                 if (score > bestScore) { bestScore = score; best = v; }
             }
-            if (best != null) tts.setVoice(best);
+            if (best != null) {
+                int result = tts.setVoice(best);
+                if (result == TextToSpeech.ERROR) applyChineseLanguage();
+            }
         } catch (Exception ignored) { /* 选不到音色时继续使用默认音色 */ }
     }
 
@@ -154,23 +256,28 @@ public class SpeechPlugin extends Plugin implements RecognitionListener {
             tts.setPitch(pitch);
             Bundle params = new Bundle();
             params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume);
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId);
+            int result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId);
+            if (result == TextToSpeech.ERROR) {
+                applyChineseLanguage();
+                result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId);
+            }
+            if (result == TextToSpeech.ERROR) emitSpeech("speakError", utteranceId);
         } catch (Exception error) {
-            JSObject data = new JSObject();
-            data.put("utteranceId", utteranceId);
-            notifyListeners("speakError", data);
+            emitSpeech("speakError", utteranceId);
         }
     }
 
     @PluginMethod
     public void stopSpeaking(PluginCall call) {
-        getActivity().runOnUiThread(() -> {
+        Runnable stop = () -> {
             pendingText = null;
             try {
                 if (tts != null) tts.stop();
             } catch (Exception ignored) {}
             call.resolve();
-        });
+        };
+        if (mainHandler == null) mainHandler = new Handler(Looper.getMainLooper());
+        mainHandler.post(stop);
     }
 
     @PluginMethod
@@ -338,6 +445,8 @@ public class SpeechPlugin extends Plugin implements RecognitionListener {
     @Override
     protected void handleOnDestroy() {
         cleanupRecognizer();
+        pendingText = null;
+        ttsGeneration++;
         if (tts != null) {
             try {
                 tts.stop();
@@ -345,6 +454,7 @@ public class SpeechPlugin extends Plugin implements RecognitionListener {
             } catch (Exception ignored) {}
             tts = null;
         }
+        ttsReady = false;
         super.handleOnDestroy();
     }
 }

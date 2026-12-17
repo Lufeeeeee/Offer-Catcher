@@ -169,6 +169,21 @@
 }
 .desk-popover-right { left: auto; right: 0; }
 .desk-popover-down { bottom: auto; top: calc(100% + 8px); }
+/* 模型菜单挂到 body 并用 fixed 定位：宽度由脚本按视口计算，菜单项横向排布、不换行。
+   挂到 body 后脱离了 .desk 作用域，需要在这里补齐设计令牌与焦点样式。 */
+.desk-model-popover {
+  --desk-accent: #5158F6;
+  --desk-accent-hover: #4249E0;
+  --desk-accent-soft: #EEF0FF;
+  --desk-ink: #171923;
+  --desk-sub: #717784;
+  --desk-rule: #E6E8EF;
+  --desk-side: #F8F9FC;
+  position: fixed; left: 0; bottom: auto; z-index: 70; color: var(--desk-ink);
+}
+.desk-model-popover .desk-menu-title, .desk-model-popover .desk-menu-row { white-space: nowrap; }
+.desk-model-popover .desk-menu-row svg { flex: none; }
+.desk-model-popover button:focus-visible { outline: 2px solid var(--desk-accent); outline-offset: 2px; }
 .desk-menu-title { padding: 8px 10px 5px; color: var(--desk-sub); font-size: 11.5px; font-weight: 600; }
 .desk-menu-row { display: flex; width: 100%; align-items: center; gap: 9px; min-height: 40px; padding: 6px 10px; border-radius: 8px; font-size: 13px; text-align: left; transition: background-color 150ms ease; }
 .desk-menu-row:hover { background: #F3F4FA; }
