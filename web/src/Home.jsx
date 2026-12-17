@@ -6,7 +6,7 @@ export default function Home({ standalone = false }) {
   const productLink = standalone
     ? { href: 'http://localhost:4173', target: '_blank', rel: 'noreferrer' }
     : { href: '#/app' }
-  const icon = standalone ? './offer-catcher-icon.svg' : '/offer-catcher-icon.svg'
+  const icon = standalone ? './offer-catcher-icon.svg' : '/offer-catcher-icon.svg?v=2'
   const apk = !standalone && !isNative() ? '/OfferCatcher.apk' : null
   return (
     <div className="sc-root">

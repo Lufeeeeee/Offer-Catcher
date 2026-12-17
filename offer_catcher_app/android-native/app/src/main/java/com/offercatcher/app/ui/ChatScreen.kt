@@ -1,6 +1,7 @@
 package com.offercatcher.app.ui
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -47,6 +50,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
@@ -60,6 +64,11 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -85,6 +94,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.ExperimentalComposeUiApi
 import com.offercatcher.app.agents.Registry
 import com.offercatcher.app.agents.ResumeText
 import com.offercatcher.app.data.TemplateLibrary
@@ -113,6 +123,7 @@ import com.offercatcher.app.ui.theme.TextMuted
 import com.offercatcher.app.ui.theme.TextSubtle
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun ChatScreen(
     vm: ChatViewModel,
@@ -134,6 +145,22 @@ fun ChatScreen(
             runCatching { listState.scrollToItem(messages.size) }
         }
     }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    // 键盘弹出时按返回键先收起键盘，而不是退出应用
+    BackHandler(enabled = imeVisible) {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
+    // 发送消息 / 开始生成时自动收起键盘
+    LaunchedEffect(state.busy) {
+        if (state.busy) {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
+    }
     // 分享生成的文件
     LaunchedEffect(state.fileShare) {
         val share = state.fileShare
@@ -143,16 +170,22 @@ fun ChatScreen(
         }
     }
 
+    val dismissKeyboard = {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
     Column(Modifier.fillMaxSize().background(Paper).statusBarsPadding().imePadding().navigationBarsPadding()) {
         TopBar(
             title = conv?.title ?: "新建对话",
             modelLabel = modelLabel(state),
-            onOpenLeft = onOpenLeft,
-            onOpenRight = onOpenRight,
-            onOpenProfile = onOpenProfile,
-            onOpenSettings = onOpenSettings,
+            onOpenLeft = { dismissKeyboard(); onOpenLeft() },
+            onOpenRight = { dismissKeyboard(); onOpenRight() },
+            onOpenProfile = { dismissKeyboard(); onOpenProfile() },
+            onOpenSettings = { dismissKeyboard(); onOpenSettings() },
         )
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
+            detectTapGestures(onTap = { dismissKeyboard() })
+        }) {
             if (messages.isEmpty() && state.thinking == null) {
                 WelcomeView(vm, state, onOpenSettings)
             } else {
@@ -829,6 +862,7 @@ private fun SuggestionRow(vm: ChatViewModel, state: UiState) {
 }
 
 // ---------- 输入栏 ----------
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun InputBar(vm: ChatViewModel, state: UiState, onRequestVoice: () -> Unit) {
     var showSkillMenu by remember { mutableStateOf(false) }
@@ -838,11 +872,15 @@ private fun InputBar(vm: ChatViewModel, state: UiState, onRequestVoice: () -> Un
         if (uri != null) vm.attachFile(uri)
     }
     val focusRequester = remember { FocusRequester() }
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
     LaunchedEffect(state.focusInputTick) {
         if (state.focusInputTick > 0) {
             runCatching { focusRequester.requestFocus() }
-            runCatching { focusManager.clearFocus(force = false) }
+            delay(120)
+            keyboard?.show()
         }
     }
     Column(Modifier.fillMaxWidth().background(Color.White)) {
@@ -879,18 +917,18 @@ private fun InputBar(vm: ChatViewModel, state: UiState, onRequestVoice: () -> Un
             modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { filePicker.launch(arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "text/markdown", "*/*")) }, modifier = Modifier.size(38.dp)) {
+            IconButton(onClick = { focusManager.clearFocus(); keyboard?.hide(); filePicker.launch(arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "text/markdown", "*/*")) }, modifier = Modifier.size(38.dp)) {
                 Icon(Icons.Default.AttachFile, contentDescription = "添加附件", tint = TextMuted, modifier = Modifier.size(20.dp))
             }
             Box {
-                IconButton(onClick = { showSkillMenu = true }, modifier = Modifier.size(38.dp)) {
+                IconButton(onClick = { focusManager.clearFocus(); keyboard?.hide(); showSkillMenu = true }, modifier = Modifier.size(38.dp)) {
                     Icon(Icons.Default.Add, contentDescription = "指定 Agent 或技能", tint = TextMuted, modifier = Modifier.size(20.dp))
                 }
                 SkillMenu(vm, state, expanded = showSkillMenu, onDismiss = { showSkillMenu = false })
             }
             Box {
                 Row(
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Surface2).clickable { showModeMenu = true }.padding(horizontal = 9.dp, vertical = 6.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Surface2).clickable { focusManager.clearFocus(); keyboard?.hide(); showModeMenu = true }.padding(horizontal = 9.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Default.FlashOn, contentDescription = null, tint = Accent, modifier = Modifier.size(13.dp))
@@ -902,7 +940,7 @@ private fun InputBar(vm: ChatViewModel, state: UiState, onRequestVoice: () -> Un
             Spacer(Modifier.width(6.dp))
             Box {
                 Row(
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Surface2).clickable { showModelMenu = true }.padding(horizontal = 9.dp, vertical = 6.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Surface2).clickable { focusManager.clearFocus(); keyboard?.hide(); showModelMenu = true }.padding(horizontal = 9.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(shortModelLabel(state), fontSize = 12.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 84.dp))
@@ -910,7 +948,12 @@ private fun InputBar(vm: ChatViewModel, state: UiState, onRequestVoice: () -> Un
                 ModelMenu(vm, state, expanded = showModelMenu, onDismiss = { showModelMenu = false })
             }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onRequestVoice, modifier = Modifier.size(38.dp)) {
+            if (imeVisible) {
+                IconButton(onClick = { focusManager.clearFocus(); keyboard?.hide() }, modifier = Modifier.size(38.dp)) {
+                    Icon(Icons.Default.KeyboardHide, contentDescription = "收起键盘", tint = TextMuted, modifier = Modifier.size(20.dp))
+                }
+            }
+            IconButton(onClick = { focusManager.clearFocus(); keyboard?.hide(); onRequestVoice() }, modifier = Modifier.size(38.dp)) {
                 Icon(if (state.voice.listening) Icons.Default.Stop else Icons.Default.Mic, contentDescription = if (state.voice.listening) "停止录音" else "语音输入", tint = if (state.voice.listening) Accent else TextMuted, modifier = Modifier.size(20.dp))
             }
             if (state.busy) {
@@ -921,7 +964,11 @@ private fun InputBar(vm: ChatViewModel, state: UiState, onRequestVoice: () -> Un
             } else {
                 val canSend = state.draft.isNotBlank() || state.pendingAttachment != null
                 Box(
-                    modifier = Modifier.size(38.dp).clip(CircleShape).background(if (canSend) Accent else Color(0xFFCBD0DE)).clickable(enabled = canSend) { vm.send() },
+                    modifier = Modifier.size(38.dp).clip(CircleShape).background(if (canSend) Accent else Color(0xFFCBD0DE)).clickable(enabled = canSend) {
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        vm.send()
+                    },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Default.ArrowUpward, contentDescription = "发送", tint = Color.White, modifier = Modifier.size(19.dp)) }
             }

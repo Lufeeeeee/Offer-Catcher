@@ -128,7 +128,7 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
     <div className="desk-shell" inert={drawer || modal || update.promptOpen ? '' : undefined}>
       <header className="desk-header">
         <button className="desk-icon desk-header-menu" type="button" aria-label="打开功能导航" onClick={(e) => openDrawer('left', e)}><PanelLeft size={18} /></button>
-        <img className="desk-brand-icon" src="/offer-catcher-icon.svg" alt="" /><span className="desk-brand" lang="en">Offer Catcher</span>
+        <img className="desk-brand-icon" src="/offer-catcher-icon.svg?v=2" alt="" /><span className="desk-brand" lang="en">Offer Catcher</span>
         <span className="desk-header-rule" aria-hidden="true" /><h1 title={ws.task?.title}>{ws.task?.title || '新建对话'}</h1>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <ModelSelect effectiveSettings={iv.effectiveSettings} aiSettings={iv.aiSettings} cloudActive={iv.cloudActive} onSaveSettings={iv.handleSaveSettings} onOpenSettings={onOpenSettings} className="desk-model desk-header-model" compact />

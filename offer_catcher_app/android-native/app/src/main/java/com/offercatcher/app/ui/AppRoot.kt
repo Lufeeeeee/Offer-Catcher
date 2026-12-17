@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import com.offercatcher.app.MainActivity
 import com.offercatcher.app.data.ChatViewModel
 
@@ -39,7 +40,9 @@ fun AppRoot(viewModel: ChatViewModel, onRequestVoice: () -> Unit) {
         return
     }
 
+    val focusManager = LocalFocusManager.current
     BackHandler(enabled = leftOpen || rightOpen || screen != Screen.CHAT) {
+        focusManager.clearFocus()
         when {
             leftOpen -> leftOpen = false
             rightOpen -> rightOpen = false

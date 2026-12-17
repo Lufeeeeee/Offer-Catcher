@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -51,6 +54,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -73,6 +84,7 @@ import com.offercatcher.app.ui.theme.TextMuted
 import com.offercatcher.app.ui.theme.TextSubtle
 
 /** 独立模拟面试页：像网页端一样逐轮作答、显示练习反馈满意度，结束后直接给出复盘与图表。 */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun InterviewScreen(vm: ChatViewModel, appState: UiState, launch: InterviewLaunch, onExit: () -> Unit) {
     val state by vm.interview.collectAsState()
@@ -80,13 +92,29 @@ fun InterviewScreen(vm: ChatViewModel, appState: UiState, launch: InterviewLaunc
     val settings = appState.settings
     val total = state.totalRounds
     val lastRound = state.answers.size
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val fieldFocus = remember { FocusRequester() }
+    val dismissKeyboard = {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
 
     LaunchedEffect(launch.tick) {
         vm.startInterviewPage(launch)
     }
+    // 键盘弹出时按返回键先收起键盘；键盘收起后再按返回才退出面试页
+    BackHandler(enabled = imeVisible) { dismissKeyboard() }
     BackHandler {
+        dismissKeyboard()
         vm.exitInterviewPage()
         onExit()
+    }
+    // 提交回答 / 面试官开始思考时自动收起键盘
+    LaunchedEffect(state.thinking, state.finished) {
+        if (state.thinking || state.finished) dismissKeyboard()
     }
     LaunchedEffect(state.answers.size, state.question, state.finished) {
         runCatching { listState.scrollToItem(Int.MAX_VALUE) }
@@ -209,7 +237,9 @@ fun InterviewScreen(vm: ChatViewModel, appState: UiState, launch: InterviewLaunc
                 state = listState,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
+                    detectTapGestures(onTap = { dismissKeyboard() })
+                },
             ) {
                 items(state.answers.size) { index ->
                     // 已完成的历史问答：面试官问题 + 候选人回答
@@ -285,7 +315,7 @@ fun InterviewScreen(vm: ChatViewModel, appState: UiState, launch: InterviewLaunc
                 OutlinedTextField(
                     value = state.draft,
                     onValueChange = { vm.updateInterviewDraft(it) },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).focusRequester(fieldFocus),
                     placeholder = { Text(if (state.recording) "正在聆听，停止后文字会进入输入框…" else "输入你的回答，或点右侧麦克风语音作答…", color = TextSubtle, fontSize = 14.sp) },
                     minLines = 2, maxLines = 5,
                     enabled = !locked,
@@ -299,6 +329,11 @@ fun InterviewScreen(vm: ChatViewModel, appState: UiState, launch: InterviewLaunc
                     ),
                 )
                 Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (imeVisible) {
+                        IconButton(onClick = { dismissKeyboard() }, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Default.KeyboardHide, contentDescription = "收起键盘", tint = TextMuted, modifier = Modifier.size(21.dp))
+                        }
+                    }
                     IconButton(onClick = { vm.toggleInterviewMic() }, enabled = !locked, modifier = Modifier.size(40.dp)) {
                         Icon(if (state.recording) Icons.Default.Stop else Icons.Default.Mic, contentDescription = if (state.recording) "结束录音" else "语音回答", tint = if (state.recording) Danger else TextMuted, modifier = Modifier.size(21.dp))
                     }
@@ -314,6 +349,7 @@ fun InterviewScreen(vm: ChatViewModel, appState: UiState, launch: InterviewLaunc
                     val canSend = state.draft.isNotBlank() && !locked && !state.recording
                     Box(
                         modifier = Modifier.size(40.dp).clip(CircleShape).background(if (canSend) Accent else Color(0xFFCBD0DE)).clickable(enabled = canSend) {
+                            dismissKeyboard()
                             vm.submitInterviewAnswer(state.draft)
                             vm.updateInterviewDraft("")
                         },

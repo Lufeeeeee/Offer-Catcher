@@ -9,7 +9,7 @@ export default function LeftNav({ mode, collapsed = false, onCollapse, onNew, on
   const qaActive = !isForcedAgent(mode)
   return <aside className={`desk-nav ${collapsed ? 'is-collapsed' : ''}`} aria-label="功能导航">
     <div className="desk-nav-brand">
-      {!collapsed && <img className="desk-brand-icon" src="/offer-catcher-icon.svg" alt="" />}
+      {!collapsed && <img className="desk-brand-icon" src="/offer-catcher-icon.svg?v=2" alt="" />}
       {!collapsed && <span className="desk-brand" lang="en">Offer Catcher</span>}
       {onCollapse && <button type="button" className="desk-nav-collapse" onClick={onCollapse} aria-label={collapsed ? '展开导航栏' : '折叠导航栏'} title={collapsed ? '展开导航栏' : '折叠导航栏'}>
         {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={16} />}
