@@ -13,6 +13,7 @@ import {
   followUp,
   interviewFeedback,
   interviewerReaction,
+  isHellRejected,
   interviewPlanNote,
   isGeneralQuestion,
   isJuniorEducation,
@@ -484,14 +485,21 @@ test('抗压证据措辞随强度：基础档不再称「追问下仍」', () =>
   assert.ok(high.evidence.resilience.note.includes('追问下仍'), `高压档措辞：${high.evidence.resilience.note}`)
 })
 
-test('面试官人格点评：各档区分、地狱档不满意说「对不起，下一位」但满意不说、小白档永不淘汰', () => {
+test('面试官人格点评：各档区分、地狱档不满意坚定说「对不起，下一位」绝不再给机会、满意不说、小白档永不淘汰', () => {
   const good = answerQuality(GOOD_TECH)
   const mid = { evasive: false, stuffing: false, score: 60 }
   const bad = answerQuality('不知道')
   assert.ok(good.score >= HELL_PASS_LINE)
+  assert.equal(isHellRejected(mid, 4), true)
+  assert.equal(isHellRejected(good, 4), false)
+  assert.equal(isHellRejected(bad, 4), true)
   assert.ok(interviewerReaction(4, mid, 1).includes('对不起，下一位'))
   assert.ok(interviewerReaction(4, bad, 1).includes('对不起，下一位'))
-  assert.ok(interviewerReaction(4, mid, 1).includes('再给你一次机会'), '地狱档淘汰后应再给机会继续追问')
+  for (let i = 1; i <= 6; i += 1) {
+    const rejected = interviewerReaction(4, mid, i)
+    assert.ok(rejected.includes('对不起，下一位'))
+    assert.ok(!/再给.{0,2}一次机会|算了|行吧/.test(rejected), `地狱档不应再给机会：${rejected}`)
+  }
   assert.ok(!interviewerReaction(4, good, 1).includes('对不起，下一位'))
   for (const q of [good, mid, bad]) {
     for (let i = 1; i <= 6; i += 1) assert.ok(!interviewerReaction(1, q, i).includes('对不起，下一位'), '小白档永不淘汰')
@@ -510,6 +518,8 @@ test('地狱档开场声明毒舌人格，小白档保持温和开场', () => {
   const hell = firstQuestion(summary, settings, 4)
   assert.ok(hell.includes('对不起，下一位'), `地狱档开场应声明淘汰话术：${hell}`)
   assert.ok(hell.includes('我说话难听'))
+  assert.ok(!hell.includes('但我会再给你机会'), '地狱档开场不应承诺再给机会')
+  assert.match(hell, /不会再给第二次机会/)
   const novice = firstQuestion(summary, settings, 1)
   assert.ok(novice.includes('别紧张'))
   assert.ok(!novice.includes('对不起，下一位'))

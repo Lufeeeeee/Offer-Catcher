@@ -13,8 +13,7 @@ import { readResumeFile } from '../lib/readResumeFile.js'
 import { buildResumeText } from '../lib/resumeAgent.js'
 import { parseResume } from '../lib/resumeParse.js'
 import { readAgentMemory, rememberPreferences, rememberResumeInfo } from '../lib/agentMemory.js'
-import { checkResumeQuality, qualityNotes } from '../lib/resumeQuality.js'
-import { getResumeVersion, saveResumeVersion } from '../lib/resumeVersions.js'
+import { saveResumeVersion } from '../lib/resumeVersions.js'
 import { AUTO_MODE, agentDisplayName, defaultAttachmentPrompt, isForcedAgent, modeTitle, normalizeMode } from '../lib/workspaceModes.js'
 import { REVEAL_INTERVAL_MS, abortableSleep, nextRevealedText } from '../lib/streamReveal.js'
 import { clearThinkingStage, markThinkingWriting, setThinkingStage } from '../lib/thinkingState.js'
@@ -249,6 +248,8 @@ export default function useWorkspaceTasks(iv) {
         mutate(id, (t) => ({ ...t, messages: t.messages.map((m) => m.id === streamId ? { ...m, text: partial, ...options } : m) }))
       }
     }
+    // 流式展示首条文本时，保留适配器附带的 payload（如 quickFill 快捷输入标记）。
+    const streamMeta = (message) => message?.payload ? { payload: message.payload } : {}
     const onDelta = (partial) => {
       markThinkWriting()
       streamTo(partial, { streaming: true })
@@ -446,7 +447,7 @@ export default function useWorkspaceTasks(iv) {
               firstText.text.length > 400 ? '内容较长，正在分段整理并输出' : '整理要点并组织语言',
               '逐段生成回答',
             ], 'writing')
-            await revealText(firstText.text, { agentId: firstText.agentId || agentId })
+            await revealText(firstText.text, { agentId: firstText.agentId || agentId, ...streamMeta(firstText) })
             if (!current()) return
             revealed = true
           }
@@ -549,38 +550,10 @@ export default function useWorkspaceTasks(iv) {
     send(newText, { replayOf: userId, selection: user.payload?.selection, mode: user.payload?.mode })
   }
 
-  const restoreVersion = (versionId) => {
-    const id = active.current
-    const version = getResumeVersion(versionId)
-    if (!version) return null
-    const memory = readAgentMemory()
-    const info = editableInfo(version.info)
-    const quality = checkResumeQuality(info, { templateId: version.templateId, onePage: memory?.preferences?.onePage })
-    const preview = {
-      version: version.version,
-      versionId: version.id,
-      title: '个人简历',
-      fileName: `任务中的修改稿（V${version.version}）`,
-      info,
-      templateId: version.templateId,
-      changedFields: [],
-      notes: [`已撤销到 V${version.version}`, ...qualityNotes(quality)],
-      quality,
-    }
-    const sourceId = uid()
-    mutate(id, (t) => ({
-      ...t,
-      context: { ...t.context, resumeInfo: info, resumeTemplateId: version.templateId, templateId: version.templateId, resumeFileName: preview.fileName, resumeSourceId: sourceId },
-      messages: [...t.messages, stamp({ role: 'assistant', kind: 'resume-preview', agentId: 'resume', payload: preview })],
-    }))
-    rememberResumeInfo(info)
-    return preview
-  }
-
   const task = taskById(activeId)
   return {
     tasks, activeId, task, ensure, select, create, newConversation, setMode, remove, send, stop, regenerate, editUserMessage,
-    updateTitle, togglePin, restoreVersion,
+    updateTitle, togglePin,
     material: materialFor(task), appendReturn, workflows, thinking, storageNotice, busy: runs.current.has(activeId),
   }
 }

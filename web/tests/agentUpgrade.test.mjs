@@ -177,12 +177,17 @@ test('岗位分析适配器：匹配分析、招聘官筛选与多 Agent 一键�
     updateStep: (key, label, status) => steps.push([key, status]),
     saveVersion: (info, meta) => { versions.push(meta); return { version: 1, id: 'rv-1' } },
   })
-  assert.ok(prepared.messages.some((m) => m.kind === 'resume-preview'))
+  // 不再替用户生成简历或预览卡：只输出岗位匹配、简历诊断与优化后的文字。
+  assert.equal(prepared.messages.some((m) => m.kind === 'resume-preview'), false)
   assert.ok(prepared.messages.some((m) => m.kind === 'job-match'))
   assert.ok(prepared.messages.some((m) => m.kind === 'question'))
+  const diagnosis = prepared.messages.find((m) => m.agentId === 'resume' && m.kind === 'text')
+  assert.match(diagnosis.text, /简历诊断结果/)
+  assert.match(diagnosis.text, /优化后的简历文字/)
+  assert.match(diagnosis.text, /求职意向：/)
   assert.ok(steps.some(([key, status]) => key === 'resume-read' && status === 'done'))
   assert.ok(steps.some(([key, status]) => key === 'interview-prep' && status === 'done'))
-  assert.equal(versions.length, 1)
+  assert.equal(versions.length, 0)
 })
 
 test('真实性深度追问：基于回答生成追问题卡', async (t) => {

@@ -61,6 +61,13 @@ body {
   min-height: 100vh;
 }
 
+html.oc-app-locked,
+html.oc-app-locked body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 button,
 input,
 textarea {

@@ -102,6 +102,8 @@ export default function App() {
         scores: report.scores, overview: report.overview, readiness: report.readiness,
         highlights: report.highlights, improvements: report.improvements,
         suggestions: report.suggestions, star: report.star, settings: lockedSettings,
+        rounds: (iv.roundsRef.current || []).map((round) => ({ q: round.q, a: round.a, tier: round.tier, quality: round.quality, practice: round.practice, assisted: round.assisted === true })),
+        redos: iv.redos || {},
       },
     }, iv.workspaceLink)
   }, [stage, report, lockedSettings, iv.workspaceLink, iv.practiceId, iv.history])

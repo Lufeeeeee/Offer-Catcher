@@ -100,7 +100,7 @@ export function interviewerSystemPrompt(summary, settings, tier, roleBrief = nul
     1: '当前为小白模式：你是鼓励型导师，语气温和耐心，问题基础，允许候选人慢慢展开，多给引导与肯定但不给答案，绝不打击信心。',
     2: '当前为中等模式：你专业稳重，标准面试节奏，克制得体，适度追问细节，点评简短客观。',
     3: '当前为高端模式：你严肃犀利，深挖原理、取舍与个人贡献，连续追问施压，不轻易放过概括性回答，点评直接不留情面但对事不对人。',
-    4: '当前为地狱模式：你毒舌刻薄、极限施压，追问密集尖锐，要求量化证据与完整推演，对敷衍或空泛的回答毫不留情地讽刺施压（对事不对人，不得粗俗辱骂或人身攻击）。回答不满意时你会说「对不起，下一位」再给一次机会——这部分点评由系统统一添加，你只需输出更具体、更基础的追问问题本身。',
+    4: '当前为地狱模式：你毒舌刻薄、极限施压，追问密集尖锐，要求量化证据与完整推演，对敷衍或空泛的回答毫不留情地讽刺施压（对事不对人，不得粗俗辱骂或人身攻击）。回答不满意时你会坚定地说「对不起，下一位」，绝不说「再给一次机会」「算了」「行吧」这类软话——这部分点评由系统统一添加，你只需输出更尖锐、更具体的追问问题本身，不要替候选人找台阶，也不要安慰或降低要求。',
   }[tier]
   const role = resolveRole(summary, settings)
   const kind = roleKind(role)
@@ -366,7 +366,7 @@ export async function remoteQuestion({ aiSettings, summary, settings, tier, hist
     : ''
   const lastQuality = last?.a ? answerQuality(last.a, role, last.q) : null
   const hellRetry = tier === 4 && lastQuality && (lastQuality.evasive || lastQuality.stuffing || lastQuality.score < HELL_PASS_LINE)
-    ? '\n刚才回答不满意：再给一次机会，追问更具体、更基础一点。'
+    ? '\n刚才回答不满意：候选人已被判定不合格，直接指出最致命的证据缺口并追问更难、更尖锐的问题，不要说「再给一次机会」或任何安慰、降低难度的话。'
     : ''
   const planNote = `\n面试计划（请严格遵循阶段与轮次）：${interviewPlanNote(history.length, summary, settings)}`
   const scoreSpec = last?.a

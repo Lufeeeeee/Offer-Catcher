@@ -4,7 +4,7 @@ import { resumeTemplate, resumeOptimizeContent, resumeTemplates, resumeHistory }
 import { parseResumeIntake, formatResumeIntake } from '../src/lib/resumeAgent.js'
 import { parseResumeFields, formatResumeFields, optimizeResumeText, countResumeFields, RESUME_FIELDS_TEMPLATE, numbersIn } from '../src/lib/resumeText.js'
 import { routeMessage, resolveAgentSelection } from '../src/lib/agents/router.js'
-import { TEMPLATE_LIBRARY_ZIP, templateDownloadUrl, templateFileName } from '../src/lib/templateCatalog.js'
+import { templateDownloadUrl, templateFileName, templatePreviewUrl, templateHtmlUrl } from '../src/lib/templateCatalog.js'
 import { createRecognizer, createNativeSpeechPlayer, mergeSpeechDraft } from '../src/lib/speech.js'
 
 const LOCAL = { provider: 'local' }
@@ -32,7 +32,7 @@ const FILLED = [
   '联系方式：13800138000',
 ].join('\n')
 
-test('简历模板技能：输出 9 项填写模板文字 + 模板库下载卡片，不制作简历、不打开独立页面', async (t) => {
+test('简历模板技能：输出 9 项填写模板文字（带快捷输入标记）+ 模板库挑选卡片，不制作简历、不打开独立页面', async (t) => {
   useLocalStorage(t, memoryStorage())
   const result = await resumeTemplate({ message: '帮我制作一份简历', aiSettings: LOCAL, task: { context: {}, messages: [] } })
   const text = result.messages.find((m) => m.kind === 'text')
@@ -45,27 +45,30 @@ test('简历模板技能：输出 9 项填写模板文字 + 模板库下载卡�
   assert.match(text.text, /工作或实习经历：/)
   assert.match(text.text, /自我评价：/)
   assert.match(text.text, /联系方式：/)
+  assert.equal(text.payload.quickFill, true)
   assert.equal(result.messages.some((m) => m.kind === 'handoff'), false)
   const picker = result.messages.find((m) => m.kind === 'resume-templates')
   assert.ok(picker)
-  assert.equal(picker.payload.mode, 'download')
-  assert.equal(picker.payload.zipUrl, TEMPLATE_LIBRARY_ZIP)
-  assert.ok(picker.payload.zipName.endsWith('.zip'))
-  assert.ok(picker.payload.templates.length >= 2)
-  assert.ok(picker.payload.total >= picker.payload.templates.length)
-  assert.ok(picker.payload.templates.every((item) => item.id && item.name && item.downloadUrl && item.fileName === `${item.id}.docx`))
+  assert.equal(picker.payload.mode, 'pick')
+  assert.equal(picker.payload.zipUrl, undefined)
+  assert.equal(picker.payload.templates.length, 157)
+  assert.equal(picker.payload.total, 157)
+  assert.ok(picker.payload.templates.every((item) => item.id && item.name && item.downloadUrl && item.fileName === `${item.id}.docx` && item.previewUrl === templatePreviewUrl(item.id) && item.htmlUrl === templateHtmlUrl(item.id)))
 })
 
-test('模板库技能：提供整包下载与单个 Word 模板下载地址，不生成简历', async (t) => {
+test('模板库技能：返回全部可预览挑选的模板与单个 Word 下载地址，不再提供整包下载', async (t) => {
   useLocalStorage(t, memoryStorage())
   const result = await resumeTemplates({ aiSettings: LOCAL, task: { context: {}, messages: [] } })
-  assert.match(result.messages[0].text, /模板库|下载/)
+  assert.match(result.messages[0].text, /模板库|预览/)
   const picker = result.messages.find((m) => m.kind === 'resume-templates')
   assert.ok(picker)
-  assert.equal(picker.payload.mode, 'download')
-  assert.equal(picker.payload.zipUrl, '/templates/单页简历326款.zip')
+  assert.equal(picker.payload.mode, 'pick')
+  assert.equal(picker.payload.templates.length, 157)
+  assert.equal(picker.payload.zipUrl, undefined)
   assert.equal(templateDownloadUrl('单页44'), '/templates/docx/%E5%8D%95%E9%A1%B544.docx')
   assert.equal(templateFileName('单页44'), '单页44.docx')
+  assert.equal(templatePreviewUrl('单页44'), '/templates/pdf/%E5%8D%95%E9%A1%B544.pdf')
+  assert.equal(templateHtmlUrl('单页44'), '/templates/%E5%8D%95%E9%A1%B544.html')
   assert.equal(result.messages.some((m) => m.kind === 'resume-preview'), false)
 })
 

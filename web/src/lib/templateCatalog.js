@@ -45,9 +45,8 @@ export function catalogTemplates(list) {
     })
 }
 
-export const TEMPLATE_LIBRARY_ZIP = '/templates/单页简历326款.zip'
-export const TEMPLATE_LIBRARY_ZIP_NAME = '单页简历326款.zip'
 export const TEMPLATE_DOWNLOAD_DIR = '/templates/docx'
+export const TEMPLATE_PREVIEW_DIR = '/templates/pdf'
 
 export function templateDownloadUrl(id) {
   return `${TEMPLATE_DOWNLOAD_DIR}/${encodeURIComponent(id)}.docx`
@@ -55,6 +54,15 @@ export function templateDownloadUrl(id) {
 
 export function templateFileName(id) {
   return `${id}.docx`
+}
+
+// 模板库是“预览挑选单个下载”：每款模板都有第一页 PDF 预览与 HTML 兼容预览。
+export function templatePreviewUrl(id) {
+  return `${TEMPLATE_PREVIEW_DIR}/${encodeURIComponent(id)}.pdf`
+}
+
+export function templateHtmlUrl(id) {
+  return `/templates/${encodeURIComponent(id)}.html`
 }
 
 export const TEMPLATE_PREF_KEY = 'offer-catcher-template-preferences'

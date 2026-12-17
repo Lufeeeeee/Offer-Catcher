@@ -14,15 +14,17 @@ export const DIFFICULTIES = [
 export const difficultyById = (id) => DIFFICULTIES.find((d) => d.id === id) || DIFFICULTIES[0]
 export const tierLabel = (tier) => ['小白', '中等', '高端', '地狱'][Math.min(4, Math.max(1, tier)) - 1]
 
-// 地狱档满意线：达到此分且非敷衍/堆砌才算「满意」，否则毒舌点评并说「对不起，下一位」再给一次机会
+// 地狱档满意线：达到此分且非敷衍/堆砌才算「满意」；不满意时毒舌点评并直接淘汰，不再给机会。
 export const HELL_PASS_LINE = 70
 
 // 逐轮人格化点评（单气泡前缀）：按档位与回答质量分带，roundIndex 轮换避免连续重复。
-// 地狱档不满意时说「对不起，下一位」但继续追问（再给一次机会），不结束面试；小白档永不淘汰话术。
+// 地狱档不满意时坚定说「对不起，下一位」，不追加「再给一次机会」；小白档永不淘汰话术。
 const HELL_REJECT = [
-  '就这水平？对不起，下一位。……算了，再给你一次机会，',
-  '这种回答也敢来面试？对不起，下一位。哼，再给你一次机会，',
-  '答得一塌糊涂。对不起，下一位。……行吧，再给你一次机会，',
+  '就这水平？对不起，下一位。',
+  '这种回答也敢来面试？对不起，下一位。',
+  '答得一塌糊涂。对不起，下一位。',
+  '这种回答浪费时间。对不起，下一位。',
+  '全是空话。对不起，下一位。',
 ]
 const REACTIONS = {
   1: {
@@ -52,8 +54,19 @@ for (const t of [1, 2, 3, 4]) {
     REACTIONS[t][band] = REACTIONS[t][band].concat(EXTRA_REACTIONS[t][band])
   }
 }
+// 地狱档判定：达到满意线且不是敷衍/堆砌才算过关；否则直接淘汰，不靠安慰性话术再给机会。
+export function isHellRejected(quality, tier = 4) {
+  if (tier !== 4) return false
+  if (!quality) return false
+  return quality.evasive === true || quality.stuffing === true || quality.score < HELL_PASS_LINE
+}
+
 export function interviewerReaction(tier, quality, roundIndex = 1) {
   const t = Math.min(4, Math.max(1, tier))
+  if (t === 4) {
+    if (!isHellRejected(quality, t)) return REACTIONS[4].good[Math.abs(roundIndex) % REACTIONS[4].good.length]
+    return HELL_REJECT[Math.abs(roundIndex) % HELL_REJECT.length]
+  }
   const band = quality.evasive || quality.stuffing || quality.score < 50
     ? 'bad'
     : quality.score >= HELL_PASS_LINE
@@ -522,7 +535,7 @@ export function firstQuestion(summary, settings, tier, roleBrief = null) {
   const roleHint = roleLabel ? `你应聘的是「${roleLabel}」岗位。` : ''
   const dutyHint = roleBrief?.duties?.length ? `这个岗位日常涉及${roleBrief.duties[0]}等事务。` : ''
   const opening = tier === 4
-    ? '你好，我是今天的面试官。先说好，我说话难听，答得不好我会直接说「对不起，下一位」，但我会再给你机会。我们开始。'
+    ? '你好，我是今天的面试官。先说好，我说话难听；答得不好我会直接说「对不起，下一位」，不会再给第二次机会。我们开始。'
     : tier === 3
       ? '你好，我是今天的面试官。时间有限，我不喜欢绕弯子。'
       : tier === 1

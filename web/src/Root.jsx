@@ -22,6 +22,11 @@ export default function Root() {
   }, [])
 
   useEffect(() => {
+    document.documentElement.classList.toggle('oc-app-locked', route === 'app')
+    return () => document.documentElement.classList.remove('oc-app-locked')
+  }, [route])
+
+  useEffect(() => {
     if (route === 'app') {
       window.scrollTo(0, 0)
       return

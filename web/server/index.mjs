@@ -290,6 +290,8 @@ async function handle(req, res, services) {
         color: t.color,
         downloadUrl: `/templates/docx/${encodeURIComponent(t.id)}.docx`,
         fileName: `${t.id}.docx`,
+        previewUrl: `/templates/pdf/${encodeURIComponent(t.id)}.pdf`,
+        htmlUrl: `/templates/${encodeURIComponent(t.id)}.html`,
       })))
     }
     const tm = route.match(/^\/api\/templates\/([^/]+)$/)

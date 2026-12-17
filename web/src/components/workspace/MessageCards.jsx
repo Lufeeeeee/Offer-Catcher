@@ -1,12 +1,14 @@
 import { useState } from 'react'
-import { AlertTriangle, ArrowRight, BarChart3, Bot, Briefcase, Check, ChevronDown, ChevronUp, Copy, Download, FileText, Info, LayoutTemplate, Lightbulb, MessageCircle, Paperclip, Pencil, RotateCw, ShieldCheck, Sparkles, Target, Undo2, Wand2, Workflow, Zap } from 'lucide-react'
+import { AlertTriangle, ArrowRight, BarChart3, Bot, Briefcase, Check, ChevronDown, ChevronUp, Copy, Download, Eye, FileText, Info, LayoutTemplate, Lightbulb, MessageCircle, Paperclip, Pencil, PenLine, RotateCw, ShieldCheck, Sparkles, Target, Undo2, Wand2, Workflow, Zap } from 'lucide-react'
 import { getAgent } from '../../lib/agents/registry.js'
 import { readinessTitle } from '../../lib/practiceFeedback.js'
 import { RESUME_FIELDS_TEMPLATE } from '../../lib/resumeText.js'
-import { TEMPLATE_LIBRARY_ZIP, TEMPLATE_LIBRARY_ZIP_NAME, templateDownloadUrl, templateFileName } from '../../lib/templateCatalog.js'
+import { templateDownloadUrl, templateFileName } from '../../lib/templateCatalog.js'
 import { isMarkdown } from '../../lib/markdownLite.js'
 import { agentDisplayName } from '../../lib/workspaceModes.js'
 import MarkdownLite from './MarkdownLite.jsx'
+import TemplateBrowserModal from './TemplateBrowserModal.jsx'
+import { MiniReportCharts } from './ReportCharts.jsx'
 
 const icons = { FileText, Briefcase, Sparkles, MessageCircle, Workflow, Target, BarChart3, Zap }
 const tones = { resume: 'bg-accent-soft text-accent', interviewer: 'desk-interview-tone', coach: 'bg-coach-soft text-coach-ink', job: 'bg-[#eef3f8] text-[#29465e]', qa: 'bg-accent-soft text-accent' }
@@ -50,29 +52,37 @@ function MessageActions({ text, onRegenerate, busy }) {
 
 function ResumeTemplatesCard({ payload: p }) {
   const templates = p.templates || []
-  const zipUrl = p.zipUrl || TEMPLATE_LIBRARY_ZIP
-  const zipName = p.zipName || TEMPLATE_LIBRARY_ZIP_NAME
+  const [open, setOpen] = useState(false)
+  const [initialId, setInitialId] = useState(null)
+  const openAt = (id = null) => { setInitialId(id || templates[0]?.id || null); setOpen(true) }
   return <div className="desk-result desk-resume-card">
     <div className="desk-resume-card-head">
       <div className="min-w-0">
-        <h3 className="flex items-center gap-2"><LayoutTemplate size={18} className="shrink-0 text-accent" />简历模板库 · 下载使用</h3>
-        <p className="mt-1 text-xs leading-5 text-text-subtle">共 {p.total || templates.length} 款 Word 模板。下载模板后自己填写；把 9 项内容发给我，我可以优化成更专业的简历文字。</p>
+        <h3 className="flex items-center gap-2"><LayoutTemplate size={18} className="shrink-0 text-accent" />简历模板库 · 预览挑选</h3>
+        <p className="mt-1 text-xs leading-5 text-text-subtle">共 {p.total || templates.length} 款 Word 模板。进入模板库逐款预览，挑选喜欢的版式后单独下载；简历由你自己填写，把 9 项内容发给我可以优化文字。</p>
       </div>
-      <a className="desk-card-btn primary shrink-0" href={zipUrl} download={zipName} target="_blank" rel="noreferrer"><Download size={14} />下载全部模板</a>
+      <button type="button" className="desk-card-btn primary shrink-0" onClick={() => openAt()}><Eye size={14} />打开模板库</button>
     </div>
     <div className="desk-template-grid">
-      {templates.map((item) => {
+      {templates.slice(0, 6).map((item) => {
         const url = item.downloadUrl || templateDownloadUrl(item.id)
-        return <a key={item.id} className="desk-template-item" href={url} download={item.fileName || templateFileName(item.id)} target="_blank" rel="noreferrer" title={`下载模板：${item.name}`}>
-          <span className="desk-template-swatch" style={{ background: item.color || '#5158F6' }} aria-hidden="true"><i /><i /><i /></span>
-          <span className="min-w-0 flex-1">
-            <strong className="block truncate">{item.name}</strong>
-            <small className="block truncate">{item.colorFamily || '通用'}{item.density ? ` · ${item.density}` : ''}{item.hasPhotoSlot ? ' · 可放照片' : ''}</small>
-          </span>
-          <Download size={14} className="shrink-0 text-accent" aria-hidden="true" />
-        </a>
+        return <div key={item.id} className="desk-template-item">
+          <button type="button" className="desk-template-preview" onClick={() => openAt(item.id)} title={`预览模板：${item.name}`} aria-label={`预览模板：${item.name}`}>
+            <span className="desk-template-swatch" style={{ background: item.color || '#5158F6' }} aria-hidden="true"><i /><i /><i /></span>
+            <span className="min-w-0 flex-1 text-left">
+              <strong className="block truncate">{item.name}</strong>
+              <small className="block truncate">{item.colorFamily || '通用'}{item.density ? ` · ${item.density}` : ''}{item.hasPhotoSlot ? ' · 可放照片' : ''}</small>
+            </span>
+            <Eye size={14} className="shrink-0 text-accent" aria-hidden="true" />
+          </button>
+          <a className="desk-template-dl" href={url} download={item.fileName || templateFileName(item.id)} target="_blank" rel="noreferrer" title={`下载模板：${item.name}`} aria-label={`下载模板：${item.name}`}><Download size={14} /></a>
+        </div>
       })}
     </div>
+    <div className="desk-card-actions">
+      <button type="button" className="desk-text-action" onClick={() => openAt()}>浏览全部 {p.total || templates.length} 款模板 <ArrowRight size={14} /></button>
+    </div>
+    {open && <TemplateBrowserModal open={open} templates={templates} initialId={initialId} onClose={() => setOpen(false)} />}
   </div>
 }
 
@@ -121,6 +131,7 @@ function RecruiterCard({ payload: p, open }) {
 function CoachSummary({ payload: p, open }) {
   const improvement = p.improvements?.find((x) => x?.text)
   const first = improvement || p.highlights?.find((x) => x?.text)
+  const rounds = p.rounds || []
   return <div className="desk-result desk-coach-result">
     <h3>本次练习复盘</h3>
     {p.overview?.rounds > 0 && <p className="text-xs text-text-subtle">已记录 {p.overview.rounds} 轮问答</p>}
@@ -129,7 +140,8 @@ function CoachSummary({ payload: p, open }) {
       <p>{p.readiness.round ? `第 ${p.readiness.round} 轮：` : ''}{p.readiness.reason}</p>
     </div>}
     {first && p.readiness?.status !== 'repeat' && <p className="mt-3 text-sm leading-6"><strong>{improvement ? '优先练习' : '保留这个做法'}{first.round ? ` · 第 ${first.round} 轮` : ''}：</strong>{first.text}</p>}
-    {p.scores && <details className="mt-3 border-t border-coach-line"><summary className="desk-summary">查看五维评分 <ChevronDown size={14} /></summary>
+    {(p.scores || rounds.length > 0) && <MiniReportCharts scores={p.scores} rounds={rounds} />}
+    {p.scores && <details className="mt-3 border-t border-coach-line"><summary className="desk-summary">查看五维评分明细 <ChevronDown size={14} /></summary>
       <dl className="grid gap-1.5 pb-2">{Object.entries(scores).map(([key, name]) => Number.isFinite(p.scores[key]) && <div key={key} className="flex justify-between gap-2 text-xs"><dt>{name}</dt><dd className="font-semibold tabular-nums">{Math.round(p.scores[key])} / 100</dd></div>)}</dl>
     </details>}
     <button className="desk-text-action" type="button" onClick={() => open(p.entryId ? 'history-report' : 'classic-report', { entryId: p.entryId, practiceId: p.practiceId })}>打开完整复盘 <ArrowRight size={14} /></button>
@@ -165,7 +177,7 @@ function UserBubble({ m, onEdit, busy }) {
   </div>
 }
 
-export function MessageCard({ message: m, onHandoff, onRetry, onSkill, onSettings, onFocusInput, onEdit, onRegenerate, onRestoreVersion, onDownloadResume, onSend, busy }) {
+export function MessageCard({ message: m, onHandoff, onRetry, onSkill, onSettings, onFocusInput, onEdit, onRegenerate, onSend, onQuickFill, busy }) {
   const p = m.payload || {}
   const [expanded, setExpanded] = useState(false)
   const open = (target, args = {}) => onHandoff(target, args, m)
@@ -184,7 +196,9 @@ export function MessageCard({ message: m, onHandoff, onRetry, onSkill, onSetting
     <div className="flex flex-wrap gap-3">{p.reason === 'not-configured' && <button type="button" className="desk-text-action" onClick={onSettings}>配置模型</button>}
       {onRetry && p.userMessageId && <button type="button" className="desk-text-action" onClick={() => onRetry(m.id)}><RotateCw size={13} />重试此请求</button>}</div>
   </div>
-  else if (m.kind === 'resume-preview') content = <div className="desk-result desk-resume-card"><h3 className="flex items-center gap-2"><FileText size={18} className="shrink-0 text-accent" />{p.title || '个人简历'}</h3>{p.info && <pre className="mt-2 whitespace-pre-wrap font-sans text-sm leading-6">{formatResumePreview(p.info)}</pre>}</div>
+  else if (m.kind === 'resume-preview') content = <div className="desk-result desk-resume-card"><h3 className="flex items-center gap-2"><FileText size={18} className="shrink-0 text-accent" />{p.title || '简历文字'}</h3>{p.info && <pre className="mt-2 whitespace-pre-wrap font-sans text-sm leading-6">{formatResumePreview(p.info)}</pre>}
+    <div className="desk-card-actions"><button type="button" className="desk-text-action" onClick={onQuickFill}><PenLine size={14} />快捷输入</button></div>
+  </div>
   else if (m.kind === 'resume-templates') content = <ResumeTemplatesCard payload={p} />
   else if (m.kind === 'job-match') content = <JobMatchCard payload={p} open={open} onSkill={onSkill} />
   else if (m.kind === 'recruiter-screen') content = <RecruiterCard payload={p} open={open} />
@@ -192,7 +206,8 @@ export function MessageCard({ message: m, onHandoff, onRetry, onSkill, onSetting
     <h3>填写简历模板</h3>
     <p className="mt-2 text-sm leading-6">请按下面的 9 项模板填写真实信息，直接发送到对话里，简历助手会调用优化技能输出优化后的简历文字。</p>
     <div className="my-3 whitespace-pre-line border-l-2 border-accent bg-paper px-3 py-2 text-sm leading-6">{RESUME_FIELDS_TEMPLATE}</div>
-    <button type="button" className="desk-text-action" onClick={() => onSend?.('简历模板库')}>下载简历模板库<ArrowRight size={14} /></button>
+    <div className="flex flex-wrap gap-x-4"><button type="button" className="desk-text-action" onClick={onQuickFill}><PenLine size={14} />快捷输入</button>
+      <button type="button" className="desk-text-action" onClick={() => onSend?.('简历模板库')}>浏览简历模板库<ArrowRight size={14} /></button></div>
   </div>
   else if (m.kind === 'handoff') content = <div className="desk-handoff">
     <div className="min-w-0"><h3>{p.label || '转交任务'}</h3><p>{p.status === 'returned' ? '已完成，结果已回到本任务。' : p.description}</p></div>
@@ -220,6 +235,7 @@ export function MessageCard({ message: m, onHandoff, onRetry, onSkill, onSetting
     <p className={longText && !expanded ? 'desk-reply-clamped' : undefined}>{shownText}{m.streaming && <span className="desk-stream-caret" aria-hidden="true" />}</p>
     {longText && <button type="button" className="desk-text-action desk-expand" onClick={() => setExpanded((v) => !v)}>{expanded ? <><ChevronUp size={14} />收起</> : <><ChevronDown size={14} />展开全文</>}</button>}
     {p.needsInput && <button type="button" className="desk-text-action block" onClick={onFocusInput}>回到输入区</button>}
+    {p.quickFill && !m.streaming && <button type="button" className="desk-quick-fill" onClick={onQuickFill}><PenLine size={14} />快捷输入<small>把 9 项模板填入输入框</small></button>}
   </div>
   return <article className="flex min-w-0 items-start gap-2.5">
     <AgentAvatar agentId={m.agentId} />

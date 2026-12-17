@@ -2,11 +2,9 @@ import { forwardRef, useCallback, useImperativeHandle, useRef, useState } from '
 import { useKeyboardViewport } from '../../hooks/useKeyboardViewport.js'
 import { ChevronRight, Clock3, PanelLeft, PanelRight, PanelRightOpen, Upload, UserRound } from 'lucide-react'
 import useWorkspaceTasks from '../../hooks/useWorkspaceTasks.js'
-import { generateDocx } from '../../lib/api.js'
-import { canRequestResumeLayout, requestResumeLayout } from '../../lib/resumeLayout.js'
-import { isNative, saveAndShareDocx } from '../../lib/native.js'
 import { isForcedAgent, normalizeMode } from '../../lib/workspaceModes.js'
 import useAppUpdate from '../../hooks/useAppUpdate.js'
+import { RESUME_FIELDS_TEMPLATE } from '../../lib/resumeText.js'
 import ChatFlow from './ChatFlow.jsx'
 import HistoryPanel from './HistoryPanel.jsx'
 import InputBar from './InputBar.jsx'
@@ -16,20 +14,6 @@ import ModelSelect from './ModelSelect.jsx'
 import UpdateModal from './UpdateModal.jsx'
 import WorkspaceDrawer from './WorkspaceDrawer.jsx'
 import './workspace.css'
-
-async function saveResumeFile(bytes, filename) {
-  if (isNative()) return saveAndShareDocx(bytes, filename)
-  const type = filename.endsWith('.pdf') ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-  const blob = new Blob([bytes], { type })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
-}
 
 export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory, onHandoff }, ref) {
   const ws = useWorkspaceTasks(iv)
@@ -61,25 +45,6 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
     onHandoff(target, args, { taskId: task.id, ...(message?.kind === 'handoff' ? { messageId: message.id } : {}), sourceId: ws.material?.sourceId }, ws.material)
   }
   const history = () => { close(); onOpenHistory() }
-  const downloadResume = async (info, templateId, format) => {
-    try {
-      const filename = `${(info?.name || '候选人').trim()}_${(info?.intent || '简历').trim()}_Agent简历`
-      if (format === 'pdf') {
-        if (!canRequestResumeLayout() || info?.photoData) {
-          ws.appendReturn({ kind: 'context', status: 'error', text: '当前环境不支持同源 PDF 排版（含照片简历仅支持导出 Word）。请使用「全屏预览」在简历 Agent 中导出，或先下载 Word。' }, { taskId: ws.activeId })
-          return
-        }
-        const packet = await requestResumeLayout(templateId, info)
-        await saveResumeFile(packet.pdf, `${filename}.pdf`)
-      } else {
-        const result = await generateDocx(templateId, info)
-        await saveResumeFile(result.bytes, `${filename}.docx`)
-      }
-    } catch (error) {
-      ws.appendReturn({ kind: 'context', status: 'error', text: `导出失败：${error?.message || '请重试'}` }, { taskId: ws.activeId })
-    }
-  }
-
   // AI 问答是统一调度入口；当前会话仍是空白时直接复用，否则新建会话。
   const openQa = () => {
     if (!ws.task || ws.task.messages.length > 0) ws.newConversation(null)
@@ -180,9 +145,8 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
             onRetry={(errorId) => ws.send('', { errorId })}
             onEdit={(id, text) => ws.editUserMessage(id, text)}
             onRegenerate={() => ws.regenerate()}
-            onRestoreVersion={ws.restoreVersion}
-            onDownloadResume={downloadResume}
             onSuggestion={(text) => ws.send(text)}
+            onQuickFill={() => composer.current?.prefill(RESUME_FIELDS_TEMPLATE)}
             onHandoff={handoff} onSettings={onOpenSettings} onSkill={(s) => (s?.templateId ? ws.send(`使用模板 ${s.templateId}`, { selection: s }) : composer.current?.choose(s))} onFocusInput={() => composer.current?.focus()} />
           <InputBar key={`composer-${ws.activeId}`} ref={composer} onSend={ws.send} onStop={ws.stop} busy={ws.busy} recording={iv.recording}
             effectiveSettings={iv.effectiveSettings} aiSettings={iv.aiSettings} cloudActive={iv.cloudActive} onOpenSettings={onOpenSettings} onSaveSettings={iv.handleSaveSettings}

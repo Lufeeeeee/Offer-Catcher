@@ -7,6 +7,7 @@ import { assessPracticeAnswer, comparePracticeAnswers, PRACTICE_RUBRIC_VERSION }
 import { tierLabel } from '../lib/engine'
 import { readinessTitle } from '../lib/practiceFeedback'
 import { cx } from '../lib/utils'
+import { ReportVisuals } from './workspace/ReportCharts.jsx'
 
 // 三档层级：主卡（带阴影）/ 次级卡（无阴影）/ 状态条（轻量）
 const panel = 'oc-panel p-5 sm:p-7'
@@ -389,6 +390,11 @@ export default function ReportStage({
       </section>}
 
       {canShowReport && !report.insufficient && report.scores && <ScorePanel report={report} />}
+      {canShowReport && !report.insufficient && <section className={panel} aria-label="不足分析与可视化图表">
+        <h2 className="text-lg font-semibold tracking-tight">不足分析与改进重点</h2>
+        <p className={`mt-1 ${prose}`}>用图表看清能力短板、逐轮状态与回答缺口，再针对占比最高的缺口逐项改进。</p>
+        <div className="mt-4"><ReportVisuals report={report} rounds={rounds} /></div>
+      </section>}
       {canShowReport && <RequirementCoverage items={list(requirementCoverage)} rounds={rounds} roundId={roundId} />}
 
       {canPractice && <section className={panel} aria-label="逐轮问答">

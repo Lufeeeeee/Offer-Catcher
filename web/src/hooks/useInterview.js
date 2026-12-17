@@ -16,6 +16,7 @@ import {
   followUp,
   interviewFeedback,
   interviewerReaction,
+  isHellRejected,
   resolveRole,
   scoreSession,
 } from '../lib/engine'
@@ -565,6 +566,22 @@ export default function useInterview() {
     }
 
     const reaction = settings.demo || nextTarget ? '' : interviewerReaction(roundTier, effectiveQuality, roundsRef.current.length)
+    // 地狱模式：不满意即坚定淘汰，不再给第二次机会，直接结束本场进入复盘。
+    if (!settings.demo && !nextTarget && roundTier === 4 && isHellRejected(effectiveQuality, 4)) {
+      const endText = `${reaction}面试到此结束。`
+      setStreamingText('')
+      closingPendingRef.current = false
+      currentQRef.current = ''
+      completedAtRef.current = Date.now()
+      setMessages((current) => [...current, { id: uid(), role: 'ai', text: endText, tier: roundTier }])
+      changeInteraction('closing')
+      setStage('report')
+      setReport(null)
+      setReportError('')
+      void playVoice(endText, { role: 'interviewer', tier: roundTier })
+      generateReport()
+      return
+    }
     const fullText = reaction + next
     // 本地兜底流式：逐字 typewriter 写入 thinking 气泡再落消息；远程路径已由 onStream 流式出问题
     if (localStream) {

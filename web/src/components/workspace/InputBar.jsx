@@ -44,7 +44,7 @@ function placeholderFor({ recording, reply, chosen, mode }) {
   if (recording) return '面试录音中，结束后可以输入'
   if (reply) return '回答这道题，林悦会针对你的回答追问…'
   if (chosen) return `给${agentDisplayName(chosen.agentId)}的说明（可选）…`
-  if (mode === 'resume') return '告诉我你的个人经历，或上传简历…'
+  if (mode === 'resume') return '把 9 项简历内容发给我，我帮你优化文字…'
   if (mode === 'job') return '粘贴岗位 JD，或告诉我你想分析的岗位…'
   if (mode === 'coach') return '告诉我你想复盘哪一场练习，或直接提问…'
   if (mode === 'interviewer') return '说说目标岗位，或让我先出一道面试题…'
@@ -74,8 +74,23 @@ export default forwardRef(function InputBar({ onSend, onStop, busy, effectiveSet
   const canSend = !locked && !voice.active && (effectiveText || (chosen && (chosen.templateId || !needsText.has(chosen.skillId))) || (file && !skill))
   const pickFile = (analyze = false) => { if (!locked) { analyzeOnPick.current = analyze; fileInput.current?.click() } }
   const choose = (selection) => { setChosen(selection); setMenu(null); field.current?.focus() }
+  const prefill = (text) => {
+    setChosen(null)
+    setMenu(null)
+    setDraft((current) => {
+      const trimmed = String(current || '').trim()
+      if (!trimmed) return text
+      if (trimmed.includes('姓名：') && trimmed.includes('联系方式：')) return trimmed
+      return `${trimmed}\n${text}`
+    })
+    requestAnimationFrame(() => {
+      field.current?.focus()
+      const end = field.current?.value?.length || 0
+      try { field.current?.setSelectionRange(end, end) } catch { /* ignore */ }
+    })
+  }
   useImperativeHandle(ref, () => ({
-    focus: () => field.current?.focus(), pickFile, choose,
+    focus: () => field.current?.focus(), pickFile, choose, prefill,
     acceptFile: (next) => { if (next && !locked) { setFile(next); setMenu(null); field.current?.focus() } },
     openSkills: () => menuButton('skills', wrap.current?.querySelector('[data-skills]')),
   }))

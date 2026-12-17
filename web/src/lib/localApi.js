@@ -1,6 +1,6 @@
 // 网页与原生 App 共用端侧 API：简历信息与历史不会发往应用服务器。
 // 模板来自打包内 index.json，Word 生成走浏览器 fillDocx，历史存本机 localStorage。
-import { catalogTemplates, templateDownloadUrl, templateFileName } from './templateCatalog.js'
+import { catalogTemplates, templateDownloadUrl, templateFileName, templatePreviewUrl, templateHtmlUrl } from './templateCatalog.js'
 import { fillDocx } from './docxFill.js'
 import { buildSections, optimizeResume } from './resumeOptimize.js'
 import { decodePhotoData } from './photo.js'
@@ -54,6 +54,8 @@ export async function listTemplates() {
     color: t.color,
     downloadUrl: templateDownloadUrl(t.id),
     fileName: templateFileName(t.id),
+    previewUrl: templatePreviewUrl(t.id),
+    htmlUrl: templateHtmlUrl(t.id),
   }))
 }
 

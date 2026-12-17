@@ -75,6 +75,8 @@ export async function coachReview(ctx) {
     suggestions: report.suggestions || [],
     star: report.star,
     settings: entry.settings,
+    rounds: (entry.rounds || []).map((round) => ({ q: round.q, a: round.a, tier: round.tier, quality: round.quality, practice: round.practice, assisted: round.assisted === true })),
+    redos: entry.redos || {},
   } })
   messages.push({ role: 'assistant', kind: 'handoff', agentId: 'coach', payload: {
     target: 'history-report', agentId: 'coach', skillId: 'coach.report', label: '查看完整报告',

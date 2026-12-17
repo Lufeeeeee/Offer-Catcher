@@ -29,7 +29,7 @@ export const MODE_CONFIG = {
     shortLabel: '简历助手',
     icon: 'FileText',
     title: '简历助手 Agent',
-    subtitle: '我可以帮你制作一份专业的个人简历',
+    subtitle: '预览挑选简历模板自己填写，我帮你分析问题、优化简历文字',
   },
   interviewer: {
     id: 'interviewer',
@@ -61,7 +61,7 @@ export const MODE_ACTIONS = {
   auto: [],
   // AI 问答是统一入口：专业 Agent 与通用问答都在这里，由 AI 调度按意图分派。
   qa: [
-    { id: 'qa-resume', tone: 'resume', label: '简历助手', description: '下载模板、优化简历文字', icon: 'FileText', action: 'ask', prompt: '生成简历模板' },
+    { id: 'qa-resume', tone: 'resume', label: '简历助手', description: '预览挑选模板、优化简历文字', icon: 'FileText', action: 'ask', prompt: '生成简历模板' },
     { id: 'qa-interview', tone: 'interviewer', label: '模拟面试', description: '开始真实面试', icon: 'Briefcase', action: 'ask', prompt: '开始模拟面试' },
     { id: 'qa-job', tone: 'job', label: '岗位分析', description: '分析岗位要求与匹配度', icon: 'Target', action: 'ask', prompt: '帮我分析岗位匹配度' },
     { id: 'qa-coach', tone: 'coach', label: '面试复盘', description: '找出提升方向', icon: 'BarChart3', action: 'ask', prompt: '复盘最近练习' },
@@ -71,7 +71,7 @@ export const MODE_ACTIONS = {
   // 以下为旧会话兼容的欢迎操作，不再出现在左侧导航。
   resume: [
     { id: 'resume-template', label: '简历填写模板', description: '输出 9 项模板，填写后优化成专业文字', icon: 'FilePlus2', action: 'ask', prompt: '生成简历模板' },
-    { id: 'resume-library', label: '简历模板库', description: '下载 Word 简历模板自己填写', icon: 'Download', action: 'ask', prompt: '简历模板库' },
+    { id: 'resume-library', label: '简历模板库', description: '预览挑选 Word 模板，下载后自己填写', icon: 'LayoutTemplate', action: 'ask', prompt: '简历模板库' },
     { id: 'resume-analyze', label: '简历诊断', description: '检查阻碍面试的问题', icon: 'FileSearch', action: 'resume-analyze', prompt: '分析我的简历' },
     { id: 'resume-optimize', label: '优化简历文字', description: '把填写的内容润色成专业简历文字', icon: 'Wand2', action: 'ask', prompt: '优化我的简历文字' },
   ],
@@ -90,7 +90,7 @@ export const MODE_ACTIONS = {
   job: [
     { id: 'job-match', label: '岗位匹配分析', description: '对照 JD 分析匹配度与差距', icon: 'Target', action: 'send', prompt: '帮我分析岗位匹配度', selection: { agentId: 'job', skillId: 'job.match' } },
     { id: 'job-screen', label: '模拟招聘官筛选', description: '以 HR 视角看简历能否通过初筛', icon: 'ShieldCheck', action: 'send', prompt: '模拟招聘官筛选我的简历', selection: { agentId: 'job', skillId: 'job.screen' } },
-    { id: 'job-prepare', label: '一键求职准备', description: '分析岗位、优化简历并准备面试题', icon: 'Sparkles', action: 'send', prompt: '帮我做一键求职准备', selection: { agentId: 'job', skillId: 'job.prepare' } },
+    { id: 'job-prepare', label: '一键求职准备', description: '分析岗位、诊断简历并准备面试题', icon: 'Sparkles', action: 'send', prompt: '帮我做一键求职准备', selection: { agentId: 'job', skillId: 'job.prepare' } },
   ],
 }
 

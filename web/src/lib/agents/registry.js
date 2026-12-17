@@ -8,13 +8,13 @@ export const HANDOFF_TARGETS = [
 export const AGENTS = [
   {
     id: 'resume', name: '简历Agent', icon: 'FileText', accent: 'accent',
-    description: '提供可下载的简历模板库，并把你填写的 9 项信息优化为更专业的简历文字',
+    description: '提供可预览挑选的简历模板库，并分析简历问题、把你填写的 9 项信息优化为更专业的简历文字',
     skills: [
       { id: 'resume.generate', label: '简历填写模板', mode: 'inline', exec: 'resumeTemplate', description: '输出 9 项简历填写模板（姓名、年龄、求职意向、教育背景、专业技能、项目经历、工作或实习经历、自我评价、联系方式），你填写后直接优化' },
       { id: 'resume.optimize', label: '优化我的简历文字', mode: 'inline', exec: 'resumeOptimizeContent', description: '把你填写的 9 项信息优化为更专业的简历文字并输出，可复制到已下载的模板中' },
-      { id: 'resume.templates', label: '简历模板库下载', mode: 'inline', exec: 'resumeTemplates', description: '浏览并下载 157 款简历模板（Word），包含整包下载与单个模板下载' },
+      { id: 'resume.templates', label: '简历模板库', mode: 'inline', exec: 'resumeTemplates', description: '进入模板库浏览预览 157 款简历模板（Word），挑选喜欢的版式后单独下载，简历由用户自己填写' },
       { id: 'resume.analyze', label: '分析当前简历', mode: 'inline', exec: 'resumeAnalyze', description: '只读审阅当前简历文字，指出阻碍面试的问题及改进建议' },
-      { id: 'resume.modify', label: 'AI 修改简历文字', mode: 'inline', exec: 'resumeModify', description: '对话式修改你当前的简历文字内容' },
+      { id: 'resume.modify', label: '润色提升简历文字', mode: 'inline', exec: 'resumeModify', description: '按你的要求润色、改写当前简历文字，提升表达与专业度（不替用户制作简历）' },
       { id: 'resume.quality', label: '简历质量体检', mode: 'inline', exec: 'resumeQualityCheck', description: '本地检查简历完整性、量化结果与岗位关键词，给出评分与改进项' },
       { id: 'resume.format', label: '一键排版整理', mode: 'inline', exec: 'resumeFormat', description: '规范教育背景、技能分隔与经历分段，输出整理后的简历文字' },
       { id: 'resume.intro', label: '生成面试自我介绍', mode: 'inline', exec: 'resumeIntro', description: '根据当前简历内容生成 1 分钟自我介绍与面试开场要点' },
@@ -57,7 +57,7 @@ export const AGENTS = [
       { id: 'job.gap', label: '能力差距与提升计划', mode: 'inline', exec: 'jobGap', description: '对照目标岗位列出待补齐能力，并生成四周提升计划' },
       { id: 'job.greeting', label: '求职打招呼语', mode: 'inline', exec: 'jobGreeting', description: '根据简历与目标岗位生成简短版和正式版求职打招呼语' },
       { id: 'job.screen', label: 'AI 模拟招聘官筛选', mode: 'inline', exec: 'recruiterScreen', description: '以招聘官视角给出初筛结论、风险与追问' },
-      { id: 'job.prepare', label: '一键求职准备', mode: 'inline', exec: 'prepareApplication', description: '多 Agent 协作：读取经历、分析岗位、生成针对性简历并准备面试题' },
+      { id: 'job.prepare', label: '一键求职准备', mode: 'inline', exec: 'prepareApplication', description: '多 Agent 协作：读取经历、分析岗位匹配度、诊断简历问题并输出优化后的文字、准备面试题' },
     ],
   },
   {

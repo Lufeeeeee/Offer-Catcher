@@ -7,7 +7,9 @@ import { optimizeResume } from '../resumeOptimize.js'
 import { parseResume } from '../resumeParse.js'
 import { buildResumeText } from '../resumeAgent.js'
 import { matchRoleKnowledge, formatRoleBrief } from '../roleKnowledge.js'
-import { editableInfo, resolveFullInfo, resolveTemplate, buildPreview } from './resumeAdapter.js'
+import { checkResumeQuality } from '../resumeQuality.js'
+import { formatResumeFields } from '../resumeText.js'
+import { editableInfo, resolveFullInfo } from './resumeAdapter.js'
 import { interviewerQuickQuestion } from './interviewerAdapter.js'
 
 const cleanJd = (message) => {
@@ -203,7 +205,8 @@ export async function recruiterScreen(ctx) {
   }
 }
 
-// 多 Agent 协作：读取经历 → 岗位分析 → 针对性简历 → 准备面试题。
+// 多 Agent 协作：读取经历 → 岗位匹配分析 → 简历文字诊断与优化建议 → 准备面试题。
+// 不再替用户生成或改写出一份简历文件；简历由用户自己制作，AI 只分析问题、给出优化后的文字建议。
 export async function prepareApplication(ctx) {
   const memory = ctx.memory || readAgentMemory()
   const step = (key, label, status = 'running') => ctx.updateStep?.(key, label, status)
@@ -212,8 +215,7 @@ export async function prepareApplication(ctx) {
   if (!info && !ctx.summary?.rawText) {
     step('resume-read', '简历 Agent · 等待个人经历', 'error')
     return { messages: [
-      { role: 'assistant', kind: 'text', agentId: 'resume', text: '我还没有你的简历材料。先上传 PDF/Word，或告诉我姓名、求职意向和经历，我来帮你准备整套求职材料。' },
-      { role: 'assistant', kind: 'text', agentId: 'resume', text: '准备简历后再继续岗位分析与面试准备：请先发送「生成简历模板」，填写真实经历后我会调用优化技能输出优化后的简历内容。' },
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: '我还没有你的简历材料。先上传 PDF/Word，或发送「生成简历模板」填写 9 项真实信息，我来帮你分析和优化简历文字。' },
     ] }
   }
   step('resume-read', '简历 Agent · 已读取个人经历', 'done')
@@ -221,41 +223,37 @@ export async function prepareApplication(ctx) {
   const jdText = ctx.task?.context?.jdText || cleanJd(ctx.message)
   const analysis = analyzeJobMatch({ info, summary: ctx.summary, jdText, role })
   step('job-analysis', '岗位 Agent · 已分析岗位要求', 'done')
-  step('resume-tailor', '简历 Agent · 正在生成针对性简历')
+  step('resume-tailor', '简历 Agent · 正在诊断简历问题')
   const tailored = optimizeResume(info)
-  const template = await resolveTemplate(ctx, ctx.message, memory)
-  const versionInfo = ctx.saveVersion?.(tailored, { templateId: template.templateId, changedFields: [], note: `针对${analysis.role}优化` }) || { version: 1 }
-  const preview = buildPreview(tailored, {
-    template,
-    changedFields: [],
-    note: `针对${analysis.role}优化`,
-    versionInfo,
-    ctx: { ...ctx, task: { ...ctx.task, context: { ...(ctx.task?.context || {}), jdText } } },
-  })
-  step('resume-tailor', '简历 Agent · 已生成针对性简历', 'done')
+  const quality = checkResumeQuality(tailored, { jdText })
+  step('resume-tailor', '简历 Agent · 已完成简历诊断', 'done')
   step('interview-prep', '面试官 Agent · 正在准备面试题')
   let interviewMessages = []
   try {
-    const tailoredSummary = parseResume(buildResumeText(tailored))
     const follow = await interviewerQuickQuestion({
       ...ctx,
       message: '',
-      summary: tailoredSummary,
-      resumeFileName: `${(tailored.name || '候选人').trim()}_${(tailored.intent || analysis.role || '简历').trim()}_针对性简历`,
+      summary: parseResume(buildResumeText(tailored)),
+      resumeFileName: `${(tailored.name || '候选人').trim()}_${(tailored.intent || analysis.role || '简历').trim()}_简历文字`,
       task: { ...ctx.task, context: { ...(ctx.task?.context || {}), interviewSettings: { companyMode: 'general', role: analysis.role || tailored.intent || '', difficulty: 'auto' } } },
     })
     interviewMessages = follow.messages || []
-  } catch { /* 出题失败不影响前面的简历与岗位分析 */ }
+  } catch { /* 出题失败不影响前面的岗位分析与简历诊断 */ }
   step('interview-prep', '面试官 Agent · 已准备面试题', 'done')
-  const intro = `已为「${analysis.role || '目标岗位'}」准备好求职材料。\n${matchIntro(analysis)}`
+  const intro = `已为「${analysis.role || '目标岗位'}」完成岗位匹配分析与简历诊断。\n${matchIntro(analysis)}`
+  const qualityLines = [`简历质量评分：${quality.score} 分（${quality.level}）`]
+  if (quality.issues?.length) {
+    qualityLines.push('', '简历问题：')
+    quality.issues.slice(0, 5).forEach((item, index) => qualityLines.push(`${index + 1}. ${item.label}：${item.detail}`))
+  }
+  const optimizedText = formatResumeFields(tailored)
   return {
     messages: [
       { role: 'assistant', kind: 'text', agentId: 'job', text: intro },
       { role: 'assistant', kind: 'job-match', agentId: 'job', payload: analysis },
-      { role: 'assistant', kind: 'resume-preview', agentId: 'resume', payload: preview },
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: `简历诊断结果：\n${qualityLines.join('\n')}\n\n优化后的简历文字（可复制到你自己下载的模板中）：\n\n${optimizedText}` },
       ...interviewMessages,
     ],
-    contextPatch: { resumeInfo: editableInfo(tailored), templateId: template.templateId, role: analysis.role, ...(jdText ? { jdText: jdText.slice(0, 8000) } : {}) },
-    preferences: { templateId: template.templateId, color: template.color, onePage: template.onePage },
+    contextPatch: { resumeInfo: editableInfo(tailored), role: analysis.role, ...(jdText ? { jdText: jdText.slice(0, 8000) } : {}) },
   }
 }
