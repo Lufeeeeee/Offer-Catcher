@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { clearResumeDraft, hasResumeDraft, readResumeDraft, RESUME_DRAFT_KEY, saveResumeDraft } from '../src/lib/resumeDraft.js'
+import { RESUME_INTAKE_TEMPLATE } from '../src/lib/resumeAgent.js'
 
 const now = 1_800_000_000_000
 const photoData = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMB/atMfrcAAAAASUVORK5CYII='
@@ -40,6 +41,20 @@ test('只输入尚未确认的内容也算草稿，空白表单不会自动创�
   assert.deepEqual(readResumeDraft(storage), { draft: null })
   saveResumeDraft({ ...blank, input: ' 尚未点击继续 ' }, storage, now)
   assert.equal(readResumeDraft(storage).draft.input, ' 尚未点击继续 ')
+})
+
+test('一次填写流程可恢复照片选择与整理阶段，空白模板不覆盖草稿', () => {
+  const storage = memoryStorage()
+  assert.equal(hasResumeDraft({ input: RESUME_INTAKE_TEMPLATE }), false)
+  for (const phase of ['photo-choice', 'photo-file', 'polish']) {
+    const info = { name: '示例稿', age: '23', intent: '测试岗位', photoData, photoMime: 'image/png' }
+    const snapshot = { info, phase, input: '', templateId: null, groundedDraft: false }
+    assert.equal(saveResumeDraft(snapshot, storage, now).status, 'saved')
+    const { draft } = readResumeDraft(storage)
+    assert.equal(draft.phase, phase)
+    assert.deepEqual(draft.info, info)
+    assert.equal(draft.templateId, null)
+  }
 })
 
 test('无效版本、损坏草稿和不可用存储都不会被当成恢复成功', () => {

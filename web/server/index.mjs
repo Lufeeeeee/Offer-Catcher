@@ -28,7 +28,7 @@ async function diskFetch(url) {
 }
 
 const MAX_BODY = 2 * 1024 * 1024
-const INFO_FIELDS = ['name', 'intent', 'education', 'skills', 'projectsRaw', 'workRaw', 'selfEval', 'contactRaw', 'phone', 'email', 'photoData', 'photoMime']
+const INFO_FIELDS = ['name', 'age', 'intent', 'education', 'skills', 'projectsRaw', 'workRaw', 'selfEval', 'contactRaw', 'phone', 'email', 'photoData', 'photoMime']
 const RENDER_INFO_FIELDS = new Set([...INFO_FIELDS, 'sourceFaithful'])
 const MAX_RENDER_TEXT_BYTES = 64 * 1024
 
@@ -426,5 +426,16 @@ const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv
 if (isMain) {
   const port = Number(process.env.PORT || 8081)
   const host = process.env.HOST || '127.0.0.1'
-  createApiServer().listen(port, host, () => console.log(`[api] listening on port ${port}`))
+  let adminPassword = process.env.ADMIN_PASSWORD
+  // 本机开发/一键启动：未显式设置时复用与 Vite 插件相同的自动密码文件，避免「未启用管理功能」
+  if (adminPassword === undefined && process.env.NODE_ENV !== 'production') {
+    try {
+      const { devPassword } = await import('../scripts/local-dev-api.mjs')
+      adminPassword = await devPassword(path.resolve(ROOT, '..', '.offer-catcher-runtime'))
+      console.log('[api] 管理员密码见项目根目录 .offer-catcher-runtime/dev-admin-password.txt')
+    } catch (error) {
+      console.error('[api] 无法读取本机管理员密码文件：' + error.message)
+    }
+  }
+  createApiServer({ adminPassword }).listen(port, host, () => console.log(`[api] listening on port ${port}`))
 }

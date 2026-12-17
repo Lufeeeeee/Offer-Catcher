@@ -11,6 +11,7 @@ import {
   detectTopics,
   firstQuestion,
   followUp,
+  interviewFeedback,
   interviewerReaction,
   interviewPlanNote,
   isGeneralQuestion,
@@ -24,6 +25,7 @@ import {
   satisfactionDelta,
   scoreSession,
 } from '../src/lib/engine.js'
+import { extractSkills } from '../src/lib/skills.js'
 
 const STUFFING = '限流 redis 并发 缓存 高并发 100% 200ms'
 const GOOD_TECH = '大促峰值期间，我负责订单接口的稳定性设计。首先通过 Redis + Lua 脚本实现分布式限流，然后设计了本地令牌桶降级链路，并配合监控告警。压测验证后，峰值 QPS 从 800 提升到 5000，接口延迟从 200ms 降到 80ms，成功率保持在 99.9%。'
@@ -68,10 +70,14 @@ test('敷衍回答压到 10 分以下，连答 5 次不知道三维大幅降低'
   assert.ok(report.scores.resilience <= 40, `抗压 ${report.scores.resilience}`)
 })
 
-test('年份不算量化数据', () => {
-  assert.equal(answerQuality('我在2023年参与了这个项目').metrics, 0)
-  assert.equal(answerQuality('我在2023 年参与了这个项目').metrics, 0)
-  assert.ok(answerQuality('QPS 达到 5000').metrics >= 1)
+test('属性：年份不是量化结果，另加一条真实指标时只计该指标', () => {
+  for (let year = 1990; year <= 2035; year++) {
+    for (const space of ['', ' ', '\t', '　']) {
+      const context = `我在${year}${space}年参与了这个项目`
+      assert.equal(answerQuality(context).metrics, 0, context)
+      assert.equal(answerQuality(`${context}，延迟降到 ${year % 80 + 10}ms。`).metrics, 1, context)
+    }
+  }
 })
 
 test('逐轮强度权重：高档答好加分、低档答差扣分', () => {
@@ -195,10 +201,14 @@ test('敷衍仍识别整句回避：不知道/pass/跳过/嗯不知道/不太清
   }
 })
 
-test('堆砌不因结构词短路：加首先/取舍仍被识别并压分', () => {
-  assert.equal(answerQuality(`首先 ${STUFFING}`).stuffing, true)
-  assert.equal(answerQuality(`${STUFFING} 取舍`).stuffing, true)
-  assert.ok(answerQuality(`首先 ${STUFFING}`).score <= 40)
+test('属性：只给关键词堆砌加结构或深度词，仍会识别并压分', () => {
+  for (const marker of ['首先', '其次', '最后', '取舍', '验证']) {
+    for (const decorated of [`${marker} ${STUFFING}`, `${STUFFING} ${marker}`]) {
+      const q = answerQuality(decorated)
+      assert.equal(q.stuffing, true, decorated)
+      assert.ok(q.score <= 40)
+    }
+  }
 })
 
 test('档位作为最终分加成/上限：同样回答地狱>高端>中等>小白，好坏混合小白不再偏高', () => {
@@ -213,12 +223,15 @@ test('档位作为最终分加成/上限：同样回答地狱>高端>中等>小�
   assert.ok(m(4).expression >= m(1).expression)
 })
 
-test('岗位判定技术词优先：芯片设计/供应链算法/产品研发工程师为技术岗', () => {
-  for (const role of ['芯片设计工程师', '供应链算法工程师', '产品研发工程师', '后端开发工程师', '算法工程师']) {
-    assert.equal(isNonTechRole(role), false, `${role} 应为技术岗`)
-  }
-  for (const role of ['财务', '人力资源', '教师', '产品运营', '产品经理']) {
-    assert.equal(isNonTechRole(role), true, `${role} 应为非技术岗`)
+test('属性：同一岗位混有业务词与工程词时，技术信号优先', () => {
+  for (const business of ['设计', '供应链', '产品', '财务', '人力资源', '运营']) {
+    assert.equal(isNonTechRole(business), true, business)
+    for (const technical of ['芯片', '算法', '研发', '开发', '测试', '工程师']) {
+      for (const role of [`${technical}${business}`, `${business}${technical}`]) {
+        assert.equal(roleKind(role), 'tech', role)
+        assert.equal(isNonTechRole(role), false, role)
+      }
+    }
   }
 })
 
@@ -272,8 +285,14 @@ test('五维评分：量化证据与结构条理维度存在、有界且随回�
   assert.ok(report.scores.structure > weak.scores.structure, '有结构回答的结构维应更高')
 })
 
-test('空会话不给出分数或录用结论', () => {
-  assert.deepEqual(scoreSession([], settings, 2, summary), { insufficient: true })
+test('属性：空会话忽略档位、简历和脱离会话的评分，不给出录用结论', () => {
+  for (const difficulty of ['auto', 'novice', 'medium', 'senior', 'hell']) {
+    for (const tier of [1, 2, 3, 4]) {
+      for (const candidate of [summary, { projects: [], work: [] }, undefined]) {
+        assert.deepEqual(scoreSession([], { ...settings, difficulty }, tier, candidate, [{ round: 1, score: 100 }]), { insufficient: true })
+      }
+    }
+  }
 })
 
 test('简洁但切题保底：一句话正确答案不再被压到谷底，满意度与报告维度公平', () => {
@@ -286,8 +305,30 @@ test('简洁但切题保底：一句话正确答案不再被压到谷底，满�
   assert.ok(report.scores.technical >= 60, `技术 ${report.scores.technical}`)
 })
 
+test('属性：逐轮只显示实际加扣分，仅演示满格才触发庆祝', () => {
+  for (const tier of [1, 2, 3, 4]) {
+    const quality = { score: 85 }
+    for (const current of [0, 50, 96, 99, 100]) {
+      for (const demo of [false, true]) {
+        const result = interviewFeedback(current, quality, { tier, demo })
+        assert.equal(result.delta, result.value - current)
+        assert.equal(result.celebrate, demo && result.value === 100)
+        if (current === 100) assert.equal(result.delta, 0)
+      }
+    }
+    const remote = interviewFeedback(50, { score: 50 }, { tier, remoteScore: 80 })
+    assert.match(remote.basis, /模型评估.*80/)
+    const atFloor = interviewFeedback(0, { score: 20, evasive: true }, { tier, remoteScore: 100 })
+    assert.match(atFloor.basis, /本地规则.*实质回答/)
+    assert.equal(atFloor.delta, 0)
+    const stuff = interviewFeedback(50, { score: 30, stuffing: true }, { tier, remoteScore: 100 })
+    assert.ok(stuff.delta < 0)
+    assert.match(stuff.basis, /本地规则.*堆砌/)
+  }
+})
+
 test('满意度：高质量回答加分，敷衍与堆砌扣分，中间档按分数分级', () => {
-  assert.equal(SATISFACTION_START, 50)
+  assert.equal(SATISFACTION_START, 0)
   assert.equal(satisfactionDelta(answerQuality(GOOD_TECH)), 8)
   assert.equal(satisfactionDelta(answerQuality('不知道')), -15)
   assert.equal(satisfactionDelta(answerQuality(STUFFING)), -8)
@@ -298,7 +339,7 @@ test('满意度：高质量回答加分，敷衍与堆砌扣分，中间档按�
   assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 30 }), -8)
 })
 
-test('满意度钳制在 0–100，节奏放缓：连续 7 轮高质量回答才从 50 涨到 100', () => {
+test('满意度钳制在 0–100，节奏放缓：连续 13 轮高质量回答才从 0 涨到 100', () => {
   const good = answerQuality(GOOD_TECH)
   assert.equal(nextSatisfaction(95, good), 100)
   assert.equal(nextSatisfaction(100, good), 100)
@@ -306,8 +347,8 @@ test('满意度钳制在 0–100，节奏放缓：连续 7 轮高质量回答才
   assert.equal(nextSatisfaction(0, answerQuality('不知道')), 0)
   let sat = SATISFACTION_START
   for (let i = 0; i < 2; i += 1) sat = nextSatisfaction(sat, good)
-  assert.ok(sat <= 70, `两轮高质量不应爆满：${sat}`)
-  for (let i = 0; i < 5; i += 1) sat = nextSatisfaction(sat, good)
+  assert.ok(sat <= 20, `两轮高质量不应爆满：${sat}`)
+  for (let i = 0; i < 11; i += 1) sat = nextSatisfaction(sat, good)
   assert.equal(sat, 100)
 })
 
@@ -322,26 +363,26 @@ test('满意度小白档更宽松：认真短答不扣分，敷衍/堆砌轻扣�
   assert.equal(nextSatisfaction(95, answerQuality(GOOD_TECH), 1), 100)
 })
 
-test('小白档鼓励但放缓：良好回答 8 轮、简短切题 13 轮内从 50 到 100，两轮不满', () => {
+test('小白档鼓励但放缓：良好回答 15 轮、简短切题 25 轮内从 0 到 100，两轮不满', () => {
   const good = { evasive: false, stuffing: false, score: 70 }
   const brief = { evasive: false, stuffing: false, score: 55 }
   let satGood = SATISFACTION_START
   for (let i = 0; i < 2; i += 1) satGood = nextSatisfaction(satGood, good, 1)
-  assert.ok(satGood <= 70, `小白档两轮不应爆满：${satGood}`)
-  for (let i = 0; i < 6; i += 1) satGood = nextSatisfaction(satGood, good, 1)
-  assert.equal(satGood, 100, `良好 8 轮应满：${satGood}`)
+  assert.ok(satGood <= 20, `小白档两轮不应爆满：${satGood}`)
+  for (let i = 0; i < 13; i += 1) satGood = nextSatisfaction(satGood, good, 1)
+  assert.equal(satGood, 100, `良好 15 轮应满：${satGood}`)
   let satBrief = SATISFACTION_START
-  for (let i = 0; i < 13; i += 1) satBrief = nextSatisfaction(satBrief, brief, 1)
-  assert.equal(satBrief, 100, `简短切题 13 轮内应满：${satBrief}`)
+  for (let i = 0; i < 25; i += 1) satBrief = nextSatisfaction(satBrief, brief, 1)
+  assert.equal(satBrief, 100, `简短切题 25 轮内应满：${satBrief}`)
 })
 
-test('自动演示脚本：固定问答一一对应、首答先问候，四条回答本地质量均 ≥72，连续作答满意度从 50 涨到 100', () => {
+test('自动演示脚本：固定问答一一对应、首答先问候，四条回答本地质量均 ≥72，连续作答满意度从 0 涨到 100', () => {
   assert.ok(DEMO_ANSWERS.length >= 4)
   assert.equal(DEMO_QUESTIONS.length, DEMO_ANSWERS.length)
   assert.ok(DEMO_ANSWERS[0].startsWith('面试官好'))
   let sat = SATISFACTION_START
-  // 演示沿用鼓励档（tier 1）节奏：6 轮内可满并触发自动录用庆祝
-  for (let i = 0; i < 6; i += 1) {
+  // 演示沿用鼓励档（tier 1）节奏：10 轮内可满并触发自动录用庆祝
+  for (let i = 0; i < 10; i += 1) {
     const q = answerQuality(DEMO_ANSWERS[i % DEMO_ANSWERS.length], '软件开发')
     assert.ok(q.score >= 72, `演示回答得分 ${q.score} 应 ≥ 72：${DEMO_ANSWERS[i % DEMO_ANSWERS.length].slice(0, 24)}…`)
     assert.equal(q.evasive, false)
@@ -351,14 +392,25 @@ test('自动演示脚本：固定问答一一对应、首答先问候，四条�
   assert.equal(sat, 100)
 })
 
-test('主题检测 ASCII 词边界：sqlite/debug/https 不误命中 sql/bug/tps，独立词仍命中', () => {
-  assert.deepEqual(detectTopics('我用 sqlite 存了本地数据'), [])
-  assert.deepEqual(detectTopics('我在 debug 的时候发现了问题'), [])
-  assert.deepEqual(detectTopics('接口走 https 协议'), [])
-  assert.ok(detectTopics('我写了 sql 查询语句').includes('database'))
-  assert.ok(detectTopics('修复了一个 bug').includes('testing'))
-  // 中文关键词保持子串匹配
+test('属性：ASCII 技能与主题只匹配独立词，中文仍匹配子串', () => {
+  for (const [word, topic] of [['sql', 'database'], ['bug', 'testing'], ['tps', 'concurrency']]) {
+    for (const affix of ['a', 'DBG', '2', 'Lite']) {
+      assert.ok(!detectTopics(`${affix}${word}`).includes(topic))
+      assert.ok(!detectTopics(`${word}${affix}`).includes(topic))
+    }
+    for (const boundary of [' ', '_', '-', '中', '。']) {
+      assert.ok(detectTopics(`${boundary}${word.toUpperCase()}${boundary}`).includes(topic))
+    }
+  }
+  for (const skill of ['Java', 'Go', 'SQL', 'C++', 'Node.js']) {
+    for (const affix of ['a', 'DBG', '2', 'Lite']) {
+      assert.ok(!extractSkills([], `${affix}${skill}`).includes(skill))
+      assert.ok(!extractSkills([], `${skill}${affix}`).includes(skill))
+    }
+    assert.ok(extractSkills([], `我使用${skill.toLowerCase()}完成了任务`).includes(skill))
+  }
   assert.ok(detectTopics('通过消息队列削峰').includes('mq'))
+  assert.ok(extractSkills([], '我使用消息队列处理任务').includes('消息队列'))
 })
 
 test('STAR 结果句优先锁定：含「当时/期间」的量化结果句不再被情境抢占', () => {
@@ -534,6 +586,92 @@ test('未收录岗位归为通用：主题库与出题配比不再默认纯技�
   assert.ok(techNote.includes('不超过总问题数的一半'), `技术岗计划应限定技术题比例：${techNote}`)
 })
 
+test('属性：纯回避和问候不得加分，前置问候不抹掉后续实质回答', () => {
+  for (const greeting of ['你好', '您好', 'hello', '嗯嗯', '面试官好']) {
+    for (const separator of [' ', '，', '！', '。']) {
+      for (const count of [1, 2, 5]) {
+        const q = answerQuality(Array(count).fill(greeting).join(separator))
+        assert.equal(q.evasive, true)
+        assert.ok(q.score <= 8)
+        for (const tier of [1, 2, 3, 4]) {
+          for (const start of [0, 1, 25, 50, 99, 100]) {
+            const score = nextSatisfaction(start, q, tier)
+            assert.equal(score, 0 < start ? Math.max(0, start + satisfactionDelta(q, tier)) : 0)
+            assert.ok(start === 0 || score < start)
+          }
+        }
+      }
+      for (const response of ['我负责前端页面，做了性能优化。', '我用了乐观锁，不会出现超卖问题。', '没什么特别的，就是加了联合索引。']) {
+        assert.equal(answerQuality(`${greeting}${separator}${response}`).evasive, false)
+      }
+    }
+  }
+  for (const filler of ['', '嗯，', '其实我', '这个我']) {
+    for (const excuse of ['不知道', '不太清楚', '没做过', 'pass']) {
+      assert.equal(answerQuality(`${filler}${excuse}。`).evasive, true)
+    }
+  }
+  assert.equal(answerQuality('用password加盐哈希存储').evasive, false)
+})
+
+test('属性：高质量回答的报告分数不会随档位升高而下降', () => {
+  for (const answer of [GOOD_TECH, GOOD_PRODUCT, ...DEMO_ANSWERS]) {
+    for (const count of [1, 3, 8]) {
+      const reports = [1, 2, 3, 4].map((tier) => scoreSession(makeRounds(Array(count).fill(answer), tier), settings, tier, summary))
+      for (const key of Object.keys(reports[0].scores)) {
+        const scores = reports.map((report) => report.scores[key])
+        assert.ok(scores[0] <= 85)
+        assert.ok(scores.every((score, i) => score >= 0 && score <= 100 && (!i || score >= scores[i - 1])), `${key}: ${scores}`)
+      }
+    }
+  }
+})
+
+test('属性：STAR 结果句与上下文标记共存时仍保留为结果', () => {
+  for (const opener of ['当时', '期间', '在这个项目中']) {
+    for (const seconds of [2, 10, 23, 180]) {
+      const result = `${opener}测过上报间隔 ${seconds} 秒，连续运行没丢包`
+      const answer = `当时课程设计做了一个环境监测项目。我负责把传感器数据传上去。使用 MQTT 上报到服务器。${result}。`
+      for (const roundFirst of [true, false]) {
+        const answers = roundFirst ? [answer, '我用过 Redis。'] : ['我用过 Redis。', answer]
+        const report = scoreSession(makeRounds(answers), settings, 2, summary)
+        assert.equal(report.star.round, roundFirst ? 1 : 2)
+        assert.equal(report.star.R, result)
+        assert.match(report.star.S, /环境监测/)
+      }
+    }
+  }
+})
+
+test('属性：报告只有在可评估回答中超过一半缺结构时才称多数', () => {
+  const structured = '首先我调研了需求，然后设计方案，最后通过压测验证，QPS 从 800 提升到 5000。'
+  for (let total = 1; total <= 12; total++) {
+    for (let weak = 1; weak <= total; weak++) {
+      const answers = [...Array(total - weak).fill(structured), ...Array(weak).fill(NEUTRAL_SHORT), '不知道']
+      const report = scoreSession(makeRounds(answers), settings, 2, summary)
+      const item = report.improvements.find(({ text }) => text.includes('结构标记'))
+      assert.ok(item)
+      assert.equal(item.round, total - weak + 1)
+      assert.equal(item.text.startsWith('多数'), weak * 2 > total)
+    }
+  }
+})
+
+test('属性：未识别岗位不触发工程题，行为题仍奖励具体回答', () => {
+  const question = '你觉得自己最大的优点是什么？能举一个具体的例子说明吗？'
+  for (const role of ['', '管培生', '讲解员', '插画师', '花艺师', '造型师']) {
+    assert.equal(roleKind(role), 'general', role)
+    assert.ok(!detectTopics('Redis SQL', role || '管培生').includes('database'))
+  }
+  for (const event of ['比赛前设备出问题', '校庆前话筒坏了', '演出前灯光突然故障']) {
+    const answer = `我的优点是责任心强。有一次${event}，我主动留下来处理到晚上，最后顺利完成了活动。`
+    for (const role of ['前端开发工程师', '文员', '管培生']) {
+      assert.ok(answerQuality(answer, role, question).score >= 55)
+      assert.ok(answerQuality('不知道', role, question).score <= 8)
+    }
+  }
+})
+
 test('问候刷分漏洞修复：你好等非回答判敷衍，各档扣分；含实质内容的问候开头不受影响', () => {
   for (const t of ['你好', '您好', 'hello', '嗯嗯', '你好你好', '你好，你好！']) {
     const q = answerQuality(t)
@@ -543,9 +681,9 @@ test('问候刷分漏洞修复：你好等非回答判敷衍，各档扣分；�
     assert.ok(satisfactionDelta(q, 2) < 0, `中等档发 ${t} 应扣分`)
     assert.ok(satisfactionDelta(q, 4) < 0, `地狱档发 ${t} 应扣分`)
   }
-  let sat = SATISFACTION_START
+  let sat = 50
   for (let i = 0; i < 5; i += 1) sat = nextSatisfaction(sat, answerQuality('你好'), 1)
-  assert.ok(sat < SATISFACTION_START, `连续刷你好满意度应下降而非上升：${sat}`)
+  assert.ok(sat < 50, `连续刷你好满意度应下降而非上升：${sat}`)
   const real = answerQuality('面试官好。我在这个项目里负责前端页面，做了性能优化。')
   assert.equal(real.evasive, false, '问候开头但含实质内容不应判敷衍')
   assert.ok(real.score >= 50)

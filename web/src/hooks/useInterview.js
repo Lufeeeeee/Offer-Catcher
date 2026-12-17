@@ -1,6 +1,6 @@
 // 面试会话状态机：简历解析、面试问答、语音通道、自动调档、复盘报告的全部状态与副作用
 // 远程模型为主路径（含输出校验与会话级熔断），本地规则引擎兜底；会话 ID 校验保证重置后旧请求不污染新会话。
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 // pdf.js（pdfjs-dist，约数 MB）按需动态加载，避免拖慢首屏；仅在上传/示例解析时 import
 import {
   CLOSING_QUESTION,
@@ -14,8 +14,8 @@ import {
   difficultyById,
   firstQuestion,
   followUp,
+  interviewFeedback,
   interviewerReaction,
-  nextSatisfaction,
   resolveRole,
   scoreSession,
 } from '../lib/engine'
@@ -23,6 +23,7 @@ import {
   isRemoteBlocked,
   isRemoteReady,
   loadAISettings,
+  normalizeAISettings,
   remoteAssessment,
   remoteCandidateAnswer,
   remoteCoachNarrative,
@@ -32,19 +33,25 @@ import {
   resetRemoteBreaker,
   saveAISettings,
 } from '../lib/ai'
-import { clearLegacyCloudConfig, fetchCloudConfig } from '../lib/cloudConfig'
+import { clearLegacyCloudConfig, fetchSharedStatus } from '../lib/cloudConfig'
 import { buildJdCoverage, buildJdQuestion, isExactResumeExcerpt, MAX_JD_REQUIREMENTS } from '../lib/jobRequirements'
 import { practiceFeedback } from '../lib/practiceFeedback'
 import { PRACTICE_RUBRIC_VERSION, assessPracticeAnswer } from '../lib/practiceRubric'
 import { readPracticeHistory, upsertPracticeHistory, deletePracticeHistory } from '../lib/practiceHistory'
+import { rememberPractice } from '../lib/agentMemory'
 import { matchRoleKnowledge } from '../lib/roleKnowledge'
 import { clearSession, loadSession, saveSession } from '../lib/session'
 import { asrSupported, cancelSpeech, createRecognizer, mergeSpeechDraft, speechErrorMessage, speak } from '../lib/speech'
 import { loadVoicePreferences, normalizeVoicePreferences, saveVoicePreferences } from '../lib/voicePreferences'
 import { uid, wait } from '../lib/utils'
+import { readResumeFile } from '../lib/readResumeFile'
+import { parseResume } from '../lib/resumeParse'
 
 export default function useInterview() {
   const [saved] = useState(loadSession)
+  const [workspaceLink, setWorkspaceLink] = useState(saved?.workspaceLink || null)
+  // 仅本次明确载入材料时产生；恢复旧面试快照不覆盖任务中较新的修改稿。
+  const [intakeSourceId, setIntakeSourceId] = useState(null)
   const [stage, setStage] = useState(saved?.stage || 'upload')
   const [parsing, setParsing] = useState(false)
   const [parseInfo, setParseInfo] = useState('')
@@ -81,7 +88,8 @@ export default function useInterview() {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [aiSettings, setAiSettings] = useState(() => loadAISettings())
-  const [cloudConfig, setCloudConfig] = useState(null)
+  const [sharedStatus, setSharedStatus] = useState('idle')
+  const sharedCheck = useRef(0)
   const [report, setReport] = useState(saved?.report || null)
   const [redos, setRedos] = useState(saved?.redos || {})
   const [history, setHistory] = useState(() => readPracticeHistory())
@@ -90,7 +98,7 @@ export default function useInterview() {
   const [reportEnhancing, setReportEnhancing] = useState(false)
   const [reportError, setReportError] = useState('')
   const [satisfaction, setSatisfaction] = useState(saved?.satisfaction ?? SATISFACTION_START)
-  const [satEffect, setSatEffect] = useState(null)
+  const [roundFeedback, setRoundFeedback] = useState(null)
   const [celebration, setCelebration] = useState(false)
   const [demoRunning, setDemoRunning] = useState(false)
   const [aiTakeover, setAiTakeover] = useState(false)
@@ -101,6 +109,7 @@ export default function useInterview() {
   const roundsRef = useRef(saved?.rounds || [])
   const askedRef = useRef(new Set(saved?.asked || []))
   const currentQRef = useRef(saved?.currentQ || '')
+  const questionTierRef = useRef(saved?.questionTier ?? saved?.tier ?? 2)
   const currentTargetRef = useRef(saved?.currentTarget || null)
   const practiceIdRef = useRef(String(saved?.practiceId || uid()))
   const startedAtRef = useRef(saved?.startedAt || Date.now())
@@ -128,7 +137,6 @@ export default function useInterview() {
   const demoBusyRef = useRef(false)
   const aiTakeoverRef = useRef(false)
   const aiTakeoverBusyRef = useRef(false)
-  const chatRef = useRef(null)
 
   const setAiTakeoverMode = (value) => { aiTakeoverRef.current = value; setAiTakeover(value) }
 
@@ -169,17 +177,34 @@ export default function useInterview() {
     if (isCurrent() && result === 'unavailable') setVoiceNotice('当前设备无法朗读，题目文字仍可正常阅读和作答。')
   }
   const effectiveSettings = aiSettings
-  const cloudActive = aiSettings.provider === 'shared' && !!cloudConfig?.available
-  useEffect(() => { clearLegacyCloudConfig() }, [])
+  const cloudActive = sharedStatus === 'ready'
+  const refreshSharedStatus = useCallback(async () => {
+    const check = ++sharedCheck.current
+    setSharedStatus('checking')
+    const status = await fetchSharedStatus()
+    if (sharedCheck.current === check) setSharedStatus(status)
+  }, [])
+  useEffect(() => { clearLegacyCloudConfig(); return () => { ++sharedCheck.current } }, [])
   useEffect(() => {
-    if (aiSettings.provider !== 'shared') {
-      setCloudConfig(null)
-      return undefined
-    }
-    let alive = true
-    fetchCloudConfig().then((cfg) => { if (alive) setCloudConfig(cfg) })
-    return () => { alive = false }
-  }, [aiSettings.provider])
+    // 本机模式首次加载不联网。打开设置并选中共享后，面板会主动查一次状态。
+    if (aiSettings.provider === 'shared' && !settingsOpen) void refreshSharedStatus()
+  }, [aiSettings.provider, settingsOpen, refreshSharedStatus])
+  useEffect(() => {
+    // 进入网站时若后端已保存共享模型配置，自动启用共享远程模型，无需手动配置。
+    if (aiSettingsRef.current.provider !== 'local') return
+    let cancelled = false
+    void (async () => {
+      const status = await fetchSharedStatus()
+      if (cancelled || status !== 'ready' || aiSettingsRef.current.provider !== 'local') return
+      const next = normalizeAISettings({ provider: 'shared' })
+      aiSettingsRef.current = next
+      saveAISettings(next)
+      setAiSettings(next)
+      ++sharedCheck.current
+      setSharedStatus('ready')
+    })()
+    return () => { cancelled = true }
+  }, [])
 
   const stopRecognizer = () => {
     ++speechTokenRef.current
@@ -206,10 +231,6 @@ export default function useInterview() {
     return () => window.clearInterval(timer)
   }, [interaction, micActivity])
 
-  useEffect(() => {
-    if (chatRef.current) chatRef.current.scrollTo({ top: chatRef.current.scrollHeight, behavior: 'smooth' })
-  }, [messages, interaction, interim, stage])
-
   // 会话持久化：刷新可断点续练。面试仅在「等待回答」边界写入，避免恢复到出题中途造成重复轮次
   useEffect(() => {
     if (lockedSettings?.demo || deletedReportsRef.current.has(practiceIdRef.current) || !summary || !['configure', 'interview', 'report'].includes(stage)) {
@@ -218,7 +239,7 @@ export default function useInterview() {
     }
     if (stage === 'interview' && !['waiting', 'closing'].includes(interaction)) return
     saveSession({
-      v: 1,
+      v: 1, workspaceLink,
       stage, summary, fileName, mode, company, role, difficulty, jdText, jdRequirements,
       resumeOrigin: resumeOrigin?.resumeId ? { resumeId: resumeOrigin.resumeId, templateId: resumeOrigin.templateId } : null,
       lockedSettings, messages, tier, answerCount, satisfaction, draft, report, redos,
@@ -228,6 +249,7 @@ export default function useInterview() {
       rounds: roundsRef.current,
       asked: [...askedRef.current],
       currentQ: currentQRef.current,
+      questionTier: questionTierRef.current,
       currentTarget: currentTargetRef.current,
       issuedRequirements: [...issuedRequirementsRef.current],
       roleBrief: roleBriefRef.current,
@@ -236,7 +258,7 @@ export default function useInterview() {
       upStreak: upStreakRef.current,
       downStreak: downStreakRef.current,
     })
-  }, [stage, summary, fileName, mode, company, role, difficulty, jdText, jdRequirements, resumeOrigin,
+  }, [workspaceLink, stage, summary, fileName, mode, company, role, difficulty, jdText, jdRequirements, resumeOrigin,
     lockedSettings, messages, tier, answerCount, satisfaction, interaction, draft, report, redos])
 
   const didRestoreRef = useRef(false)
@@ -250,8 +272,12 @@ export default function useInterview() {
   // 旧标签页持有已删除的哈希 chunk 时动态导入会失败，提示刷新而非误报简历问题
   const staleBundle = (err) => /dynamically imported module|importing a module script failed|error loading dynamically imported module/i.test(err?.message || '')
 
-  const applySummary = (parsed, id) => {
+  const applySummary = (parsed, id, { fromWorkspace = false, sourceId = String(uid()) } = {}) => {
     if (id !== sessionRef.current) return
+    if (!fromWorkspace) {
+      setWorkspaceLink((link) => link && ({ ...link, sourceId }))
+      setIntakeSourceId(sourceId)
+    }
     summaryRef.current = parsed
     setSummary(parsed)
     setParsing(false)
@@ -259,32 +285,38 @@ export default function useInterview() {
     setStage('configure')
   }
 
-  const handleFile = async (file) => {
-    if (!file) return
-    if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-      setError('仅支持 PDF 文件，请重新选择。')
-      return
-    }
+  const handleFile = async (file, { isCurrent } = {}) => {
+    if (!file) return { error: '请选择简历文件。' }
     const id = ++sessionRef.current
-    setResumeOrigin(null)
-    setFileName(file.name)
-    setParsing(true)
-    setError('')
-    setParseInfo('')
-    setStage('upload')
-    try {
-      const { extractPdfText, parseResume } = await import('../lib/pdf')
-      const text = await extractPdfText(file, (page, total) => {
-        if (id === sessionRef.current) setParseInfo(`正在读取第 ${page} / ${total} 页`)
-      })
-      if (id !== sessionRef.current) return
-      if (!text.trim()) throw new Error('未提取到文本，可能是扫描件。可以在下方粘贴简历文字，或换用文字版 PDF。')
-      applySummary(parseResume(text), id)
-    } catch (err) {
-      if (id !== sessionRef.current) return
-      setParsing(false)
+    const current = () => id === sessionRef.current && (!isCurrent || isCurrent())
+    const cancelled = { error: '本次解析已取消。' }
+    if (!isCurrent) {
+      setResumeOrigin(null)
+      setFileName(file.name)
+      setParsing(true)
+      setError('')
       setParseInfo('')
-      setError(staleBundle(err) ? '页面资源已更新，请刷新页面后重试。' : err.message || '解析失败，请重试或换用其他 PDF。')
+      setStage('upload')
+    }
+    try {
+      const summary = await readResumeFile(file, (page, total) => {
+        if (!isCurrent && current()) setParseInfo(`正在读取第 ${page} / ${total} 页`)
+      })
+      if (!current()) return cancelled
+      setResumeOrigin(null)
+      setFileName(file.name)
+      setError('')
+      applySummary(summary, id)
+      return { summary }
+    } catch (err) {
+      if (!current()) return cancelled
+      const error = staleBundle(err) ? '页面资源已更新，请刷新页面后重试。' : err.message || '解析失败，请重试或换用其他文件。'
+      if (!isCurrent) {
+        setParsing(false)
+        setParseInfo('')
+        setError(error)
+      }
+      return { error }
     }
   }
 
@@ -302,7 +334,7 @@ export default function useInterview() {
     applySummary(parseResume(SAMPLE_RESUME_TEXT), id)
   }
 
-  const intakeText = async (text, name, origin, message) => {
+  const intakeText = async (text, name, origin, message, sourceId) => {
     const trimmed = typeof text === 'string' ? text.trim() : ''
     if (!trimmed) {
       setError('请先输入简历文字。')
@@ -314,11 +346,10 @@ export default function useInterview() {
     setParseInfo(message)
     setStage('upload')
     try {
-      const { parseResume } = await import('../lib/resumeParse')
       if (id !== sessionRef.current) return
       setFileName(name)
       setResumeOrigin(origin || null)
-      applySummary(parseResume(trimmed), id)
+      applySummary(parseResume(trimmed), id, { sourceId })
     } catch (err) {
       if (id !== sessionRef.current) return
       setParsing(false)
@@ -327,8 +358,17 @@ export default function useInterview() {
     }
   }
 
-  const handleAgentResume = (text, name, origin) => intakeText(text, name, origin, '正在读取可编辑简历')
+  const handleAgentResume = (text, name, origin, sourceId) => intakeText(text, name, origin, '正在读取可编辑简历', sourceId)
   const handlePasteResume = (text) => intakeText(text, '粘贴的简历', null, '正在解析简历文字')
+
+  const handleEditResume = (text) => {
+    if (stage !== 'configure' || !text.trim()) return
+    const parsed = parseResume(text)
+    if (parsed.rawText === summaryRef.current?.rawText) return
+    setFileName('编辑后的简历')
+    setResumeOrigin(null)
+    applySummary(parsed, ++sessionRef.current)
+  }
 
   const handleDrop = (event) => {
     event.preventDefault()
@@ -366,7 +406,7 @@ export default function useInterview() {
     setAnswerCount(0)
     satisfactionRef.current = SATISFACTION_START
     setSatisfaction(SATISFACTION_START)
-    setSatEffect(null)
+    setRoundFeedback(null)
     setCelebration(false)
     setAiTakeoverMode(false)
     const startTier = settings.difficulty === 'auto' ? autoTierRange(summaryRef.current).start : difficultyById(settings.difficulty).tier
@@ -409,6 +449,7 @@ export default function useInterview() {
     }
     if (!question) question = firstQuestion(summaryRef.current, settings, startTier, roleBrief)
     currentQRef.current = question
+    questionTierRef.current = startTier
     askedRef.current.add(question)
     setRobotHint('')
     setHintLoading(false)
@@ -420,7 +461,7 @@ export default function useInterview() {
     changeInteraction('waiting')
   }
 
-  const submitAnswer = async (text) => {
+  const submitAnswer = async (text, assisted = false) => {
     const answer = text.trim()
     if (!answer) return
     if (interactionRef.current !== 'waiting' || !currentQRef.current || !lockedRef.current) return
@@ -431,14 +472,17 @@ export default function useInterview() {
     const question = currentQRef.current
     const target = currentTargetRef.current
     const quality = answerQuality(answer, resolveRole(summaryRef.current, settings), question)
-    const roundTier = tierRef.current
+    const roundTier = questionTierRef.current
+    const nextQuestionTier = tierRef.current
     const assessment = assessPracticeAnswer({ question, answer, round: roundsRef.current.length + 1, type: target ? 'project' : undefined })
     roundsRef.current.push({
       id: String(uid()), q: question, a: answer, tier: roundTier, quality,
-      practice: { type: assessment?.type, rubricVersion: PRACTICE_RUBRIC_VERSION },
+      practice: { type: assessment.type, rubricVersion: PRACTICE_RUBRIC_VERSION },
+      ...(assisted || settings.demo ? { assisted: true } : {}),
       ...(target ? { requirementId: target.requirementId, excerpt: target.excerpt } : {}),
     })
     setAnswerCount(roundsRef.current.length)
+    setRoundFeedback(null)
     setMessages((current) => [...current, { id: uid(), role: 'user', text: answer }])
     setDraft('')
     setInterim('')
@@ -456,7 +500,7 @@ export default function useInterview() {
     if (remoteActive && !closingPendingRef.current) {
       const ai = aiSettingsRef.current
       const result = await remoteQuestion({
-        aiSettings: ai, summary: summaryRef.current, settings, tier: tierRef.current, history: roundsRef.current,
+        aiSettings: ai, summary: summaryRef.current, settings, tier: nextQuestionTier, history: roundsRef.current,
         asked: askedRef.current, roleBrief: roleBriefRef.current,
         allowed: () => id === sessionRef.current && ai === aiSettingsRef.current, onStream: setStreamingText,
       })
@@ -472,17 +516,12 @@ export default function useInterview() {
     setStreamingText('')
 
     const effectiveQuality = remoteScore != null ? { ...quality, score: remoteScore } : quality
-    // 满意度所有会话统一涨跌（含正常面试），并记录增量驱动进度条加血/扣血特效；
-    // 演示沿用鼓励档节奏保证 6 轮内可满，正常面试按档位放缓节奏
-    const satTier = settings.demo ? 1 : roundTier
-    const nextSat = nextSatisfaction(satisfactionRef.current, effectiveQuality, satTier)
-    const satDelta = nextSat - satisfactionRef.current
-    satisfactionRef.current = nextSat
-    setSatisfaction(nextSat)
-    if (satDelta !== 0) setSatEffect({ key: String(uid()), delta: satDelta })
-    // 满意度满 100：任何模式都自动录用——结束面试并弹出入职庆祝
-    if (nextSat >= SATISFACTION_MAX) {
-      finishWithHire()
+    const feedback = interviewFeedback(satisfactionRef.current, quality, { tier: roundTier, remoteScore, demo: settings.demo })
+    satisfactionRef.current = feedback.value
+    setSatisfaction(feedback.value)
+    setRoundFeedback(feedback)
+    if (feedback.celebrate) {
+      finishDemo()
       return
     }
 
@@ -499,7 +538,7 @@ export default function useInterview() {
       if (scripted) {
         next = scripted
       } else {
-        const fu = followUp({ summary: summaryRef.current, settings, tier: tierRef.current, answer, quality, asked: askedRef.current })
+        const fu = followUp({ summary: summaryRef.current, settings, tier: nextQuestionTier, answer, quality, asked: askedRef.current })
         next = fu.text
         nextTopic = fu.topic
         localStream = !settings.demo
@@ -541,11 +580,12 @@ export default function useInterview() {
     currentTargetRef.current = nextTarget
     if (nextTarget) issuedRequirementsRef.current.add(nextTarget.requirementId)
     currentQRef.current = next
+    questionTierRef.current = nextQuestionTier
     askedRef.current.add(next)
     setRobotHint('')
-    setMessages((current) => [...current, { id: uid(), role: 'ai', text: fullText, tier: tierRef.current }])
+    setMessages((current) => [...current, { id: uid(), role: 'ai', text: fullText, tier: nextQuestionTier }])
     changeInteraction('asking')
-    await playVoice(fullText, { role: 'interviewer', tier: tierRef.current })
+    await playVoice(fullText, { role: 'interviewer', tier: nextQuestionTier })
     if (id !== sessionRef.current) return
     changeInteraction('waiting')
   }
@@ -597,7 +637,7 @@ export default function useInterview() {
         }
         await wait(350)
         if (!aiTakeoverRef.current || id !== sessionRef.current || interactionRef.current !== 'waiting') continue
-        await submitAnswer(answer)
+        await submitAnswer(answer, true)
       }
     } finally {
       aiTakeoverBusyRef.current = false
@@ -661,14 +701,14 @@ export default function useInterview() {
       if (sampleId !== sessionRef.current) return
       await startInterview({ companyMode: 'general', company: '', role: '', difficulty: 'auto', demo: true })
       const id = sessionRef.current
-      for (let round = 0; round < 6; round++) {
+      for (let round = 0; round < 14; round++) {
         const deadline = Date.now() + 30000
         while (interactionRef.current !== 'waiting') {
-          if (id !== sessionRef.current || satisfactionRef.current >= 100) return
+          if (id !== sessionRef.current || satisfactionRef.current >= SATISFACTION_MAX) return
           if (Date.now() > deadline) return
           await wait(200)
         }
-        if (id !== sessionRef.current || satisfactionRef.current >= 100) return
+        if (id !== sessionRef.current || satisfactionRef.current >= SATISFACTION_MAX) return
         await wait(600)
         let answer = await remoteCandidateAnswer({
           aiSettings: aiSettingsRef.current, summary: summaryRef.current,
@@ -685,7 +725,7 @@ export default function useInterview() {
         await wait(350)
         if (id !== sessionRef.current) return
         await submitAnswer(answer)
-        if (id !== sessionRef.current || satisfactionRef.current >= 100) return
+        if (id !== sessionRef.current || satisfactionRef.current >= SATISFACTION_MAX) return
       }
     } finally {
       demoBusyRef.current = false
@@ -775,10 +815,12 @@ export default function useInterview() {
     const settings = lockedRef.current
     if (!completedAtRef.current || settings?.demo || deletedReportsRef.current.has(id) || !value || value.insufficient) return
     const rounds = roundsRef.current
-    updateHistory(upsertPracticeHistory({
+    const saved = upsertPracticeHistory({
       id, eligible: true, createdAt: startedAtRef.current, completedAt: completedAtRef.current,
       report: value, rounds, settings, requirementCoverage: coverageFor(settings, rounds), redos: nextRedos,
-    }), '设备存储空间不足或不可用，未能保存这次练习。')
+    })
+    updateHistory(saved, '设备存储空间不足或不可用，未能保存这次练习。')
+    if (saved.ok) rememberPractice({ id, settings, rounds, createdAt: startedAtRef.current, completedAt: completedAtRef.current }, value)
   }
 
   const saveRedo = (attempt, historyEntry = null) => {
@@ -830,7 +872,7 @@ export default function useInterview() {
       if (archive) archiveReport(value)
     }
     const localReport = scoreSession(rounds, settings, tierRef.current, summaryRef.current, null)
-    publish(practiceFeedback(localReport, rounds))
+    publish(practiceFeedback(localReport, rounds, { demo: settings.demo }))
     const ai = aiSettingsRef.current
     if (localOnly || settings.demo || !isRemoteReady(ai) || isRemoteBlocked()) return
     const isCurrent = () => id === sessionRef.current && revision === reportRevisionRef.current && ai === aiSettingsRef.current
@@ -839,7 +881,7 @@ export default function useInterview() {
       const assessments = await remoteAssessment({ aiSettings: ai, summary: summaryRef.current, settings, rounds })
       if (!isCurrent()) return
       const scored = scoreSession(rounds, settings, tierRef.current, summaryRef.current, assessments)
-      const feedback = practiceFeedback(scored, rounds)
+      const feedback = practiceFeedback(scored, rounds, { assessments })
       const remote = await remoteCoachNarrative({ aiSettings: ai, summary: summaryRef.current, settings, rounds, localReport: scored })
       if (!isCurrent()) return
       publish(remote ? {
@@ -854,7 +896,7 @@ export default function useInterview() {
     }
   }
 
-  const finishWithHire = () => {
+  const finishDemo = () => {
     ++sessionRef.current
     stopRecognizer()
     stopVoice()
@@ -866,7 +908,7 @@ export default function useInterview() {
     setDemoRunning(false)
     changeInteraction('closing')
     setCelebration(true)
-    void playVoice('恭喜你，面试官满意度已满，达到录用标准！本场面试到此结束，接下来一起复盘。', { role: 'coach' })
+    void playVoice('演示练习完成，接下来一起看看示例复盘。', { role: 'coach' })
   }
 
   const proceedFromCelebration = () => {
@@ -874,7 +916,7 @@ export default function useInterview() {
     setStage('report')
     setReport(null)
     setReportError('')
-    generateReport({ localOnly: true, archive: false })
+    generateReport({ localOnly: true, archive: !lockedRef.current?.demo })
   }
 
   const confirmEnd = () => {
@@ -940,7 +982,7 @@ export default function useInterview() {
     setAnswerCount(0)
     satisfactionRef.current = SATISFACTION_START
     setSatisfaction(SATISFACTION_START)
-    setSatEffect(null)
+    setRoundFeedback(null)
     setCelebration(false)
     setDemoRunning(false)
     setAiTakeoverMode(false)
@@ -952,12 +994,25 @@ export default function useInterview() {
     changeInteraction('waiting')
   }
 
-  const handleSaveSettings = (next) => {
+  const prepareWorkspaceFlow = (material, link) => {
+    reset()
+    setWorkspaceLink(link)
+    if (material?.summary) {
+      setFileName(material.fileName)
+      setResumeOrigin(material.origin || null)
+      applySummary(material.summary, sessionRef.current, { fromWorkspace: true })
+    }
+  }
+
+  const handleSaveSettings = (next, { sharedConfigured = false } = {}) => {
     aiSettingsRef.current = next
     setReportEnhancing(false)
     saveAISettings(next)
     setAiSettings(next)
-    setSettingsOpen(false)
+    if (sharedConfigured) {
+      ++sharedCheck.current // 避免较早的状态查询覆盖刚收到的写入确认。
+      setSharedStatus('ready')
+    } else setSettingsOpen(false)
   }
 
   const replayQuestion = (message) => {
@@ -966,19 +1021,20 @@ export default function useInterview() {
   }
 
   return {
+    workspaceLink, setWorkspaceLink, intakeSourceId, prepareWorkspaceFlow, practiceId: practiceIdRef.current,
     stage, parsing, parseInfo, fileName, error, summary, resumeOrigin,
     mode, setMode, company, setCompany, role, setRole, difficulty, setDifficulty, jdText, setJdText, jdRequirements, setJdRequirements,
     lockedSettings, messages, interaction, recording, micActivity, seconds, interim, streamingText, draft, setDraft, speechNotice,
     tier, answerCount, voicePreferences, voiceActivity, voiceNotice, updateVoicePreferences, stopVoice, gender, setGender, spokenChars,
     soundOn: voicePreferences.autoRead, toggleSound: () => updateVoicePreferences({ autoRead: !voicePreferencesRef.current.autoRead }),
-    confirmOpen, setConfirmOpen, settingsOpen, setSettingsOpen, aiSettings, effectiveSettings, cloudActive,
+    confirmOpen, setConfirmOpen, settingsOpen, setSettingsOpen, aiSettings, effectiveSettings, cloudActive, sharedStatus, refreshSharedStatus,
     report, reportLoading, reportEnhancing, reportError, redos, saveRedo, history, historyError, removeHistory,
     requirementCoverage: stage === 'report' ? coverageFor(lockedSettings, roundsRef.current) : [],
-    satisfaction, satEffect, celebration, proceedFromCelebration, demoRunning, aiTakeover, toggleAiTakeover,
+    satisfaction, roundFeedback, celebration, proceedFromCelebration, demoRunning, aiTakeover, toggleAiTakeover,
     robotHint, hintLoading, requestHint,
     robotState: hintLoading ? 'think' : aiTakeover ? 'talk' : robotHint ? 'hint' : 'idle',
-    roundsRef, chatRef,
-    handleFile, handleSample, handleAgentResume, handlePasteResume, handleDrop, startInterview, startAutoDemo, submitAnswer, toggleMic,
+    roundsRef,
+    handleFile, handleSample, handleAgentResume, handlePasteResume, handleEditResume, handleDrop, startInterview, startAutoDemo, submitAnswer, toggleMic,
     confirmEnd, reset, handleSaveSettings, replayQuestion, generateReport,
   }
 }

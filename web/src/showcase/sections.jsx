@@ -11,15 +11,10 @@ import {
   SpotlightCard, Waveform, TemplateStack, DifficultyMock,
   ParseMock, EngineFusion, ConfettiMini, StarRewrite,
 } from './cards'
-import { isNative } from '../lib/native'
-
 const EASE = [0.16, 1, 0.3, 1]
-const PRODUCT_URL = '#/app'
-const ICON = '/offer-catcher-icon.svg'
-const APK_URL = '/OfferCatcher.apk'
 
 /* ---------------- Navigation ---------------- */
-export function Nav() {
+export function Nav({ productLink, icon, apk }) {
   const [scrolled, setScrolled] = useState(false)
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12)
@@ -31,7 +26,7 @@ export function Nav() {
     <header className={`nav ${scrolled ? 'is-scrolled' : ''}`}>
       <div className="nav-inner">
         <a className="brand" href="#top" aria-label="Offer Catcher 首页">
-          <img src={ICON} alt="" className="brand-icon" />
+          <img src={icon} alt="" className="brand-icon" />
           <span className="brand-name">Offer Catcher</span>
         </a>
         <nav className="nav-links" aria-label="页面导航">
@@ -40,12 +35,12 @@ export function Nav() {
           <a href="#proof">复盘</a>
         </nav>
         <div className="nav-actions">
-          {!isNative() && (
-            <a className="btn btn-ghost btn-sm" href={APK_URL} download>
+          {apk && (
+            <a className="btn btn-ghost btn-sm" href={apk} download>
               下载安卓 App <Download size={15} />
             </a>
           )}
-          <a className="btn btn-primary btn-sm" href={PRODUCT_URL}>
+          <a className="btn btn-primary btn-sm" {...productLink}>
             打开产品 <ArrowUpRight size={15} />
           </a>
         </div>
@@ -144,7 +139,7 @@ function HeroVisual() {
   )
 }
 
-export function Hero() {
+export function Hero({ productLink, apk }) {
   return (
     <section className="hero">
       <div className="hero-bg" aria-hidden="true" />
@@ -176,9 +171,9 @@ export function Hero() {
           </Reveal>
           <Reveal delay={0.72}>
             <div className="hero-cta">
-              <a className="btn btn-primary" href={PRODUCT_URL}>开始练习 <ArrowRight size={16} /></a>
-              {!isNative() && (
-                <a className="btn btn-ghost" href={APK_URL} download>下载安卓 App <Download size={16} /></a>
+              <a className="btn btn-primary" {...productLink}>开始练习 <ArrowRight size={16} /></a>
+              {apk && (
+                <a className="btn btn-ghost" href={apk} download>下载安卓 App <Download size={16} /></a>
               )}
               <a className="btn btn-ghost" href="#features">查看功能 <ArrowDown size={15} /></a>
             </div>
@@ -388,7 +383,7 @@ export function Proof() {
 }
 
 /* ---------------- Final CTA ---------------- */
-export function CTA() {
+export function CTA({ productLink, apk }) {
   return (
     <section className="cta-section" id="start">
       <Reveal y={34}>
@@ -398,9 +393,9 @@ export function CTA() {
           <h2 className="cta-title"><GradientText>准备好拿下下一个 Offer 了吗？</GradientText></h2>
           <p className="cta-sub">打开 Offer Catcher，上传简历，开始第一场练习。</p>
           <div className="cta-actions">
-            <a className="btn btn-light" href={PRODUCT_URL}>打开 Offer Catcher <ArrowUpRight size={16} /></a>
-            {!isNative() && (
-              <a className="btn btn-outline-light" href={APK_URL} download>下载安卓 App <Download size={16} /></a>
+            <a className="btn btn-light" {...productLink}>打开 Offer Catcher <ArrowUpRight size={16} /></a>
+            {apk && (
+              <a className="btn btn-outline-light" href={apk} download>下载安卓 App <Download size={16} /></a>
             )}
             <a className="btn btn-outline-light" href="#features">再看看功能</a>
           </div>
@@ -412,12 +407,12 @@ export function CTA() {
 }
 
 /* ---------------- Footer ---------------- */
-export function Footer() {
+export function Footer({ productLink, icon }) {
   return (
     <footer className="footer">
       <div className="footer-inner">
         <a className="brand" href="#top">
-          <img src={ICON} alt="" className="brand-icon" />
+          <img src={icon} alt="" className="brand-icon" />
           <span className="brand-name">Offer Catcher</span>
         </a>
         <p className="footer-tag">AI 面试陪练 · 本地证据引擎</p>
@@ -425,7 +420,7 @@ export function Footer() {
           <a href="#features">功能</a>
           <a href="#workflow">流程</a>
           <a href="#proof">复盘</a>
-          <a href={PRODUCT_URL}>打开产品</a>
+          <a {...productLink}>打开产品</a>
         </div>
       </div>
       <div className="footer-base">© 2026 Offer Catcher · 把每一次面试，练成一次 Offer。</div>

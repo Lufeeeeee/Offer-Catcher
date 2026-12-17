@@ -1,0 +1,69 @@
+/* The conversation owns its scrollbar; the room can also scroll if a very short
+   screen cannot fit both a readable question and the answer controls. */
+.practice-room {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  height: calc(var(--oc-visible-height, 100dvh) - 3.5rem);
+  max-height: 100%;
+}
+
+.practice-conversation {
+  display: grid;
+  min-height: 0;
+  min-width: 0;
+  grid-template-rows: auto minmax(7rem, 1fr) auto;
+  overflow-y: auto;
+}
+
+.practice-composer {
+  padding-bottom: max(.5rem, env(safe-area-inset-bottom));
+}
+
+@media (min-width: 1024px) {
+  .practice-room {
+    grid-template-columns: clamp(14rem, 20vw, 17.5rem) minmax(0, 1fr);
+    gap: 1.25rem;
+    height: clamp(32.5rem, calc(100dvh - 8.5rem), 54rem);
+  }
+  .practice-composer { padding-bottom: .75rem; }
+}
+
+@media (max-width: 1023px) and (max-height: 580px) {
+  .practice-answer { height: 2.75rem; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .practice-stage-enter { animation: practice-stage-in 160ms ease-out; }
+  .practice-new-message { animation: practice-message-in 160ms ease-out; }
+  .practice-celebration-piece { animation: practice-confetti 800ms ease-out both; }
+}
+
+@keyframes practice-stage-in {
+  from { opacity: .65; }
+  to { opacity: 1; }
+}
+
+@keyframes practice-message-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.practice-celebration-piece {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 5px;
+  height: 8px;
+  border-radius: 2px;
+  pointer-events: none;
+  opacity: 0;
+}
+
+@keyframes practice-confetti {
+  0% { opacity: 0; transform: translate(0, 0) scale(.5); }
+  18% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--burst-x), var(--burst-y)) rotate(100deg); }
+}

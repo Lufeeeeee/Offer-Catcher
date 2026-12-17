@@ -2,7 +2,7 @@ import { isNative } from './native.js'
 
 const RENDER_ROUTE = '/api/render-resume'
 const MAX_ENCODED_FILE = 16 * 1024 * 1024
-const fields = ['name', 'intent', 'education', 'skills', 'projectsRaw', 'workRaw', 'selfEval', 'contactRaw', 'phone', 'email', 'photoData', 'photoMime']
+const fields = ['name', 'age', 'intent', 'education', 'skills', 'projectsRaw', 'workRaw', 'selfEval', 'contactRaw', 'phone', 'email']
 const errors = {
   400: '简历内容不符合排版要求，请返回检查后重试。',
   403: '排版服务仅接受当前网站的请求。',
@@ -35,6 +35,7 @@ export function readResumeLayout(packet) {
 }
 
 export async function requestResumeLayout(templateId, info, { signal, fetcher = fetch } = {}) {
+  if (info?.photoData) throw new Error('含照片的简历只能在本机预览和导出。')
   if (!canRequestResumeLayout()) throw new Error('同源预览需在支持排版服务的 HTTPS 或本机网页中使用。')
   const input = Object.fromEntries(fields.flatMap((key) => typeof info?.[key] === 'string' ? [[key, info[key]]] : []))
   let response

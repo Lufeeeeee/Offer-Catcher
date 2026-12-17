@@ -44,16 +44,19 @@ test('permission, silence and device errors have different recovery text and do 
   assert.match(speechErrorMessage('network'), /联网|网络/)
 })
 
-test('aborting recognition suppresses stale results, error and end callbacks', () => {
+test('property: no sequence of late recognition events can settle an aborted attempt', () => {
+  const events = ['result', 'error', 'audio', 'speech', 'end']
   const call = () => assert.fail('callback after abort')
-  const { controls, recognizer, result } = fakeRecognizer({ onResult: call, onError: call, onEnd: call })
-  controls.start()
-  controls.abort()
-  result('过期语音')
-  recognizer.onerror({ error: 'aborted' })
-  recognizer.onaudiostart()
-  recognizer.onspeechstart()
-  recognizer.onend()
+  for (const first of events) for (const second of events) for (const third of events) {
+    const { controls, recognizer, result } = fakeRecognizer({ onResult: call, onError: call, onEnd: call })
+    const late = {
+      result: () => result('过期语音'), error: () => recognizer.onerror({ error: 'aborted' }),
+      audio: recognizer.onaudiostart, speech: recognizer.onspeechstart, end: recognizer.onend,
+    }
+    controls.start()
+    controls.abort()
+    for (const event of [first, second, third]) late[event]()
+  }
 })
 
 test('microphone activity follows audio events and does not revert once transcribing', () => {
@@ -101,6 +104,30 @@ test('stopping an utterance settles immediately; late native callbacks and timer
   assert.equal(await second, 'ended')
   assert.deepEqual(states, ['starting', 'idle', 'starting', 'playing', 'idle'])
   assert.equal(pending.size, 0)
+})
+
+test('property: event sequences from a superseded utterance cannot change the active one', async () => {
+  const events = ['onstart', 'onend', 'onerror', 'onboundary', 'timeout']
+  for (const first of events) for (const second of events) {
+    const { player, utterances, pending, getCancels } = fakeSpeechPlayer()
+    const old = player.play('旧题')
+    const timers = [...pending.values()]
+    const callbacks = Object.fromEntries(events.slice(0, -1).map((name) => [name, utterances[0][name]]))
+    const boundaries = []
+    const current = player.play('新题', { onBoundary: (index) => boundaries.push(index) })
+    assert.equal(await old, 'stopped')
+    for (const name of [first, second]) {
+      if (name === 'timeout') timers.forEach((callback) => callback())
+      else callbacks[name]({ charIndex: 99 })
+    }
+    assert.equal(getCancels(), 1)
+    utterances[1].onstart()
+    utterances[1].onboundary({ charIndex: 1 })
+    utterances[1].onend()
+    assert.equal(await current, 'ended')
+    assert.deepEqual(boundaries, [1])
+    assert.equal(pending.size, 0)
+  }
 })
 
 test('missing browser speech or a failure to start allows immediate text fallback', async () => {

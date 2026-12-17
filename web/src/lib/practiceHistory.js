@@ -6,6 +6,8 @@ const HISTORY_VERSION = 1
 const MAX_SERIALIZED_LENGTH = 1_000_000
 const MAX_ROUNDS = 30
 const MAX_REQUIREMENTS = 24
+const SCORE_DIMENSIONS = ['technical', 'expression', 'resilience', 'quantification', 'structure']
+const READINESS_STATUSES = new Set(['ready', 'repeat', 'insufficient', 'highest'])
 
 const array = (value) => Array.isArray(value) ? value : []
 const text = (value) => typeof value === 'string' ? value : ''
@@ -23,6 +25,23 @@ function normalizeRound(round) {
     q, a: text(round?.a), tier: tierValue(round?.tier),
     id: shortText(round?.id, 200), requirementId: shortText(round?.requirementId, 200),
     practice: { type, rubricVersion },
+    ...(round?.assisted === true ? { assisted: true } : {}),
+  }
+}
+
+const isScore = (value) => Number.isFinite(value) && value >= 0 && value <= 100
+
+function normalizeReadiness(value, rounds, finalTier) {
+  if (!READINESS_STATUSES.has(value?.status) || !text(value.reason).trim()) return null
+  const nextTier = tierValue(value.nextTier)
+  if (value.status === 'ready' && (!finalTier || nextTier !== finalTier + 1)) return null
+  const round = positiveInteger(value.round) && rounds[value.round - 1] && !rounds[value.round - 1].assisted ? value.round : null
+  const quote = shortText(value.quote, 180)
+  return {
+    status: value.status, currentTier: finalTier, reason: shortText(value.reason, 300),
+    ...(value.status === 'ready' ? { nextTier } : {}),
+    ...(round ? { round } : {}),
+    ...(round && quote && rounds[round - 1].a.includes(quote) ? { quote } : {}),
   }
 }
 
@@ -41,9 +60,24 @@ function normalizeReport(report, rounds) {
     question: text(report.star.question),
     S: shortText(report.star.S), T: shortText(report.star.T), A: shortText(report.star.A), R: shortText(report.star.R),
   } : null
+  const finalTier = tierValue(report.overview?.finalTier)
+  const readiness = normalizeReadiness(report.readiness, rounds, finalTier)
+  const scores = SCORE_DIMENSIONS.every((key) => isScore(report.scores?.[key]))
+    ? Object.fromEntries(SCORE_DIMENSIONS.map((key) => [key, report.scores[key]])) : null
+  const { avgQuality, semanticRounds, roundScores, topics } = report.overview || {}
+  const assistedRounds = rounds.filter(({ assisted }) => assisted).length
   return {
     insufficient: false,
-    overview: { finalTier: tierValue(report.overview?.finalTier), rounds: rounds.filter((round) => round.a.trim()).length },
+    ...(scores ? { scores } : {}),
+    ...(readiness ? { readiness } : {}),
+    overview: {
+      finalTier, rounds: rounds.filter((round) => round.a.trim()).length,
+      ...(isScore(avgQuality) ? { avgQuality } : {}),
+      ...(positiveInteger(semanticRounds) && semanticRounds <= rounds.length ? { semanticRounds } : {}),
+      ...(assistedRounds ? { assistedRounds } : {}),
+      ...(Array.isArray(roundScores) && roundScores.length === rounds.length && roundScores.every(isScore) ? { roundScores } : {}),
+      ...(Array.isArray(topics) ? { topics: topics.slice(0, 32).map((topic) => shortText(topic, 80)).filter(Boolean) } : {}),
+    },
     evidence,
     highlights: notes(report.highlights),
     improvements: notes(report.improvements),

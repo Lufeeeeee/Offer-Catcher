@@ -2,7 +2,7 @@
 import { DIFFICULTIES, GENERAL_QUESTIONS, HELL_PASS_LINE, tierLabel, answerQuality, resolveRole, roleKind, isGeneralQuestion, isJuniorEducation, interviewPlanNote, rankSkillsForRole } from './engine.js'
 import { formatRoleBrief, normalizeRoleBrief } from './roleKnowledge.js'
 import { PLAYBOOK_PROMPT } from './interviewerPlaybook.js'
-import { clearLegacyCloudConfig, sharedApiAvailable, sharedApiUrl } from './cloudConfig.js'
+import { clearLegacyCloudConfig, sharedApiAvailable, sharedApiUrl, sharedErrorMessage } from './cloudConfig.js'
 
 // 旧版本启动时会自动选用共享模型，不能从旧设置推断用户的远程同意。
 const LEGACY_STORAGE_KEY = 'offer-catcher-ai-settings'
@@ -45,13 +45,18 @@ export function saveAISettings(settings) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeAISettings(settings))) } catch { /* 当前会话仍可使用设置 */ }
 }
 
+// 兼容市面 OpenAI 兼容接口：已带 /chat/completions 直接用；以 /v1 结尾补 /chat/completions；
+// 裸域名补 /v1/chat/completions；其它自定义版本根路径补 /chat/completions。避免重复拼接导致 404。
 function customEndpoint(value) {
   try {
     const url = new URL(clean(value))
     if (url.username || url.password || url.search || url.hash) return null
     const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
     if (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:')) return null
-    return `${url.origin}${url.pathname.replace(/\/+$/, '')}/chat/completions`
+    let path = url.pathname.replace(/\/+$/, '')
+    if (path.endsWith('/chat/completions')) return `${url.origin}${path}`
+    if (!path) path = '/v1'
+    return `${url.origin}${path}/chat/completions`
   } catch {
     return null
   }
@@ -150,27 +155,54 @@ function remoteRequest(value, messages, temperature, extraBody, stream = false) 
   }
 }
 
-export async function chatRemote(settings, messages, { temperature = 0.7, timeout = 10000, extraBody = null } = {}) {
+function linkedController(timeout, signal) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => {
+    try { controller.abort() } catch { /* ignore */ }
+  }, timeout)
+  if (signal) {
+    if (signal.aborted) controller.abort()
+    else signal.addEventListener('abort', () => { try { controller.abort() } catch { /* ignore */ } }, { once: true })
+  }
+  return { controller, clear: () => clearTimeout(timer) }
+}
+
+export async function chatRemote(settings, messages, { temperature = 0.7, timeout = 10000, extraBody = null, signal = null } = {}) {
   const { url, init } = remoteRequest(settings, messages, temperature, extraBody)
-  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) })
-  if (!response.ok) { const err = new Error(`接口返回 ${response.status}`); err.status = response.status; throw err }
-  const data = await response.json()
-  const content = settings?.provider === 'shared' ? data?.text : data?.choices?.[0]?.message?.content
-  const text = typeof content === 'string' ? content.trim() : ''
-  if (!text) throw new Error('接口未返回有效内容')
-  return text
+  // 共享代理经服务端转发，长文本推理可能超过 10 秒；等待时间需大于服务端 60 秒超时。
+  const effectiveTimeout = settings?.provider === 'shared' ? Math.max(timeout, 65000) : timeout
+  const { controller, clear } = linkedController(effectiveTimeout, signal)
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal })
+    if (!response.ok) {
+      const err = new Error(`接口返回 ${response.status}`)
+      err.status = response.status
+      let data
+      try { data = await response.json() } catch { /* 无 JSON 错误体时仍保留 HTTP 状态（如 429） */ }
+      // 共享接口只解释已知错误码；不将上游响应（可能含凭据或原文）显示给用户。
+      err.serverMessage = settings?.provider === 'shared' ? sharedErrorMessage(data?.code, response.status)
+        : typeof data?.message === 'string' ? data.message : (typeof data?.error?.message === 'string' ? data.error.message : '')
+      throw err
+    }
+    const data = await response.json()
+    const content = settings?.provider === 'shared' ? data?.text : data?.choices?.[0]?.message?.content
+    const text = typeof content === 'string' ? content.trim() : ''
+    if (!text) throw new Error('接口未返回有效内容')
+    return text
+  } finally {
+    clear()
+  }
 }
 
 // 自定义接口支持流式出题；共享代理返回经验证的完整响应。
-export async function chatRemoteStream(settings, messages, { temperature = 0.7, timeout = 10000, extraBody = null, onDelta = null } = {}) {
+export async function chatRemoteStream(settings, messages, { temperature = 0.7, timeout = 10000, extraBody = null, onDelta = null, signal = null } = {}) {
   if (settings?.provider === 'shared') {
-    const text = await chatRemote(settings, messages, { temperature, timeout })
+    const text = await chatRemote(settings, messages, { temperature, timeout, signal })
     onDelta?.(text)
     return text
   }
   const { url, init } = remoteRequest(settings, messages, temperature, extraBody, true)
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeout)
+  const { controller, clear } = linkedController(timeout, signal)
   try {
     const response = await fetch(url, { ...init, signal: controller.signal })
     if (!response.ok) { const err = new Error(`接口返回 ${response.status}`); err.status = response.status; throw err }
@@ -199,7 +231,7 @@ export async function chatRemoteStream(settings, messages, { temperature = 0.7, 
     if (!text.trim()) throw new Error('接口未返回有效内容')
     return text
   } finally {
-    clearTimeout(timer)
+    clear()
   }
 }
 
@@ -210,12 +242,24 @@ export function partialQuestion(text) {
   try { return JSON.parse(`"${match[1]}"`) } catch { return match[1].replace(/\\n/g, '\n').replace(/\\"/g, '"') }
 }
 
+const STATUS_HINT = {
+  400: '请求被拒绝：请核对模型名称与接口格式',
+  401: '密钥无效或无权限（401）',
+  403: '密钥无权限访问该模型（403）',
+  404: '接口地址或模型不存在（404）',
+  429: '触发限流，请稍后重试（429）',
+}
+
+// 返回可诊断的失败原因：区分超时 / HTTP 状态 / 跨域或网络被阻止，避免笼统的「连接失败」。
 export async function testConnection(settings) {
   try {
     await chatRemote(settings, [{ role: 'user', content: '请只回复两个字：正常' }], { temperature: 0, timeout: 15000 })
     return { ok: true, message: '连接成功' }
   } catch (error) {
-    return { ok: false, message: ['AbortError', 'TimeoutError'].includes(error.name) ? '连接超时' : '连接失败，请检查服务状态与设置' }
+    if (['AbortError', 'TimeoutError'].includes(error.name)) return { ok: false, message: '连接超时：请检查网络或接口响应速度' }
+    if (settings?.provider === 'shared') return { ok: false, message: error.serverMessage || '无法测试共享连接，请刷新服务状态并确认后端已启动。' }
+    if (error.status) return { ok: false, message: STATUS_HINT[error.status] || `接口返回 ${error.status}：请检查服务状态与设置` }
+    return { ok: false, message: '网络或浏览器跨域(CORS)被阻止：请确认接口允许浏览器跨域访问，或改用共享远程模型' }
   }
 }
 
@@ -538,7 +582,7 @@ ${transcript}
 }
 
 export function engineLabel(settings) {
-  if (!isRemoteReady(settings)) return '本地规则引擎'
+  if (!isRemoteReady(settings)) return '未配置远程模型'
   return settings.provider === 'shared' ? '共享远程模型' : `自定义远程模型 · ${settings.model}`
 }
 export { DIFFICULTIES }

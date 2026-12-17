@@ -40,7 +40,7 @@ web/                       主工程
 - 选项 2 服务器后端：前端 `:4174` 代理到你输入的 HTTPS 源地址，不再使用预设公网地址。
 - 选项 3 重新构建部署
 
-停止服务：关闭 OC-Backend / OC-Frontend 两个命令窗口即可。
+停止服务：关闭一键启动打开的服务窗口。启动器只负责自己启动的本地 API，已经在运行而被复用的后端不会被停止。
 
 ## 手动启动（任意系统）
 
@@ -52,7 +52,15 @@ npm run server                                   # 后端 http://localhost:8081
 npm run preview -- --port 4174 --strictPort      # 前端 http://localhost:4174
 ```
 
-开发模式：`npm run dev`（`http://localhost:5174`，`/api` 默认代理到本地后端；环境变量 `API_TARGET` 可改代理目标）。
+开发模式：`npm run dev`（`http://localhost:5174`）。标准本机回环启动、未指定 `API_TARGET` 时，开发入口会启动本机后端或复用已识别的 Offer Catcher API；如指定 `API_TARGET`，必须自行提供那个后端。静态页面或模型供应商地址不能当作 `API_TARGET`。
+
+### 配置共享远程模型
+
+1. 打开工作台的**模型设置 → 共享远程模型**。首次使用应显示「后端已连接，尚未保存共享模型」。若显示未连接，先检查后端和同源 `/api` 代理，不必反复输入密钥。
+2. 在**管理员 · 共享 AI 配置**填写四项：该后端的管理员密码、供应商 HTTPS 接口地址、API Key、模型 ID。示例文字不计入填写；使用 OpenAI 时可点「填入 OpenAI 示例地址和模型」再核对。
+3. 点**保存共享配置**。后端确认保存后，本机启用共享模式；再点**测试连接**检查真实供应商。其他设备已有可用的服务端配置时，只需点「本机启用共享模型」。
+
+管理员密码优先采用后端进程的 `ADMIN_PASSWORD`。默认数据目录的标准本机开发／一键本地模式若未指定它，使用私有文件 `.offer-catcher-runtime/dev-admin-password.txt` 中的随机密码；请仅在本机打开它，不要截图、提交到 Git 或发到聊天中。独立生产服务、外部后端或自定义数据目录请显式配置至少 12 个字符的 `ADMIN_PASSWORD`。其他供应商的 HTTPS 许可名单及错误排查见[部署说明](docs/deploy.md)。
 
 ## 隐私与部署
 
@@ -64,9 +72,9 @@ npm run preview -- --port 4174 --strictPort      # 前端 http://localhost:4174
 
 ## 简历排版预览
 
-「本机内容预览」仅供核对内容，不代表最终 Word 排版。在生成简历页点「生成同源预览」，服务端会生成一次最终 DOCX，并用同一份文件转换 PDF。浏览器显示该 PDF，导出 Word 时复用其源文件。「导出固定版式 PDF」下载的就是预览文件；如果要在不同设备上保持同样的分页和位置，建议提交 PDF。编辑内容或换模板后，需要重新生成同源预览。
+「本机内容预览」仅供核对内容，不代表最终 Word 排版。进入生成简历预览页时，若服务端已启用同源排版，会自动生成一次最终 DOCX，并用同一份文件转换 PDF；也可点击「生成同源预览」重新生成。浏览器显示该 PDF，导出 Word 时复用其源文件。「导出固定版式 PDF」下载的就是预览文件；如果要在不同设备上保持同样的分页和位置，建议提交 PDF。编辑内容或换模板后，需要重新生成同源预览。
 
-本地 Windows 可用已安装的 Microsoft Word 渲染。一键启动的本地模式会启用这个功能；手动构建后也可从项目根目录运行 `node web/scripts/serve-local.mjs`。在线部署见 [独立部署说明](docs/deploy.md)：Linux 用 LibreOffice 渲染，网页须使用 HTTPS。生成同源预览是单独动作，不会把文件写进服务器历史，也不使用远程 AI。离线和 Android 可正常使用内容预览与 Word 导出。
+本地 Windows 可用已安装的 Microsoft Word 渲染。一键启动的本地模式会启用这个功能；手动构建后也可从项目根目录运行 `node web/scripts/serve-local.mjs`。在线部署见 [独立部署说明](docs/deploy.md)：Linux 用 LibreOffice 渲染，网页须使用 HTTPS。同源预览不会把文件写进服务器历史，也不使用远程 AI。离线和 Android 可正常使用内容预览与 Word 导出。
 
 ## 测试
 

@@ -51,18 +51,6 @@ if (-not (Test-Path 'dist\index.html')) {
   }
 }
 
-function Wait-Ready {
-  Write-Host '[..] 等待前端就绪 http://localhost:4174 ...'
-  for ($i = 0; $i -lt 40; $i++) {
-    try {
-      Invoke-WebRequest -UseBasicParsing -TimeoutSec 1 -Uri 'http://localhost:4174' | Out-Null
-      Write-Host '[OK] 前端已就绪'
-      return
-    } catch { Start-Sleep -Milliseconds 500 }
-  }
-  Write-Host '[警告] 前端尚未就绪，打开后若报错请等几秒刷新。' -ForegroundColor Yellow
-}
-
 while ($true) {
   Write-Host ''
   Write-Host '------------------------------------------------------------'
@@ -92,35 +80,31 @@ while ($true) {
       continue
     }
   }
+  if ($choice -eq '1' -and (Test-Path Env:API_TARGET)) {
+    Write-Host '[提示] 已显式设置 API_TARGET，本机模式不会覆盖它或另起后端。请在未设置 API_TARGET 的终端运行选项 1，或用选项 2 指定服务器。' -ForegroundColor Yellow
+    continue
+  }
+  if ($choice -eq '1' -and $env:NODE_ENV -and $env:NODE_ENV -ne 'development') {
+    Write-Host '[提示] 选项 1 仅用于本机开发。请在开发终端运行；生产环境请启动独立后端并显式设置 ADMIN_PASSWORD。' -ForegroundColor Yellow
+    continue
+  }
   if ($choice -eq '1' -or $choice -eq '2') { break }
   Write-Host '无效选项，请重新输入。' -ForegroundColor Yellow
 }
 
 if ($choice -eq '1') {
-  $env:API_TARGET = 'http://127.0.0.1:8081'
-  if (-not $env:OFFER_CATCHER_RENDER_RESUME) { $env:OFFER_CATCHER_RENDER_RESUME = '1' }
-  if (-not $env:ADMIN_PASSWORD) { $env:ADMIN_PASSWORD = 'OfferCatcher@2026' }
-  Write-Host '[..] 启动本地后端 http://localhost:8081 ...'
-  Start-Process cmd -ArgumentList '/k', 'node server/index.mjs' -WorkingDirectory $web
-  Start-Sleep -Seconds 2
-  Write-Host '[..] 启动前端 http://localhost:4174  代理到本地后端 ...'
-  Start-Process cmd -ArgumentList '/k', 'npm run preview -- --port 4174 --strictPort' -WorkingDirectory $web
-  Wait-Ready
-  Start-Process 'http://localhost:4174'
-  Write-Host ''
-  Write-Host '[OK] 本地模式已启动'
-  Write-Host '     前端 http://localhost:4174'
-  Write-Host '     后端 http://localhost:8081'
-  Write-Host '     关闭 OC-Backend / OC-Frontend 窗口即可停止服务。'
-  Write-Host "     管理员密码 $env:ADMIN_PASSWORD"
+  if (-not $env:NODE_ENV) { $env:NODE_ENV = 'development' }
+  if (-not (Test-Path Env:OFFER_CATCHER_RENDER_RESUME)) { $env:OFFER_CATCHER_RENDER_RESUME = '1' }
+  Write-Host '[..] 启动本机前端 :4174，检查并启动或复用本机 API :8081 ...'
+  Start-Process cmd -ArgumentList '/k', 'npm run preview -- --mode desktop-local --port 4174 --strictPort --open' -WorkingDirectory $web
+  Write-Host '     前端就绪后会自动打开浏览器；后端启动状态见服务窗口。'
+  Write-Host '     新后端优先使用环境变量 ADMIN_PASSWORD；使用自动密码时，服务窗口会提示本机私有文件的位置。'
+  Write-Host '     复用已有后端时请使用该服务的管理员密码。关闭服务窗口不会停止复用的后端。'
 } else {
   $env:API_TARGET = $target.GetLeftPart([System.UriPartial]::Authority)
   Write-Host '[..] 启动前端 http://localhost:4174  代理到指定的 HTTPS 服务器 ...'
-  Start-Process cmd -ArgumentList '/k', 'npm run preview -- --port 4174 --strictPort' -WorkingDirectory $web
-  Wait-Ready
-  Start-Process 'http://localhost:4174'
-  Write-Host ''
-  Write-Host '[OK] 服务器模式已启动'
+  Start-Process cmd -ArgumentList '/k', 'npm run preview -- --port 4174 --strictPort --open' -WorkingDirectory $web
+  Write-Host '     前端就绪后会自动打开浏览器。如端口被占用，请检查服务窗口。'
   Write-Host '     前端 http://localhost:4174'
   Write-Host "     后端 $env:API_TARGET"
   Write-Host '     需确保服务器在线；关闭 OC-Frontend 窗口即可停止。'

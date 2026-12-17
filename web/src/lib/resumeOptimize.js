@@ -1,6 +1,22 @@
 // 简历内容优化器（纯函数，可单测）：把用户零散输入润色扩写为丰满、专业的简历内容。
 // 原则：保留用户真实信息（数字/公司/学校/时间），不编造经历；只做语言润色、归类与合理扩写。
-import { splitBlocks } from './resumeAgent.js'
+import { normalizeResumeAge, splitBlocks } from './resumeAgent.js'
+
+export function organizeResumeIntake(info) {
+  const organizeEntries = (text) => splitBlocks(text).map(({ title, detail }) => [
+    title, ...detail.split('\n').filter(Boolean).map((line) => line.replace(/^(?:[•●▪]|[-*]\s)\s*/, '')),
+  ].join('\n')).join('\n\n')
+  return {
+    ...info,
+    intent: normalizeIntent(info.intent),
+    education: normalizeEducation(info.education).join('\n'),
+    skills: String(info.skills || '').replace(/[ \t]*[、，；,;]+[ \t]*/g, '、').replace(/、(?=\n|$)/g, '').trim(),
+    projectsRaw: organizeEntries(info.projectsRaw),
+    workRaw: organizeEntries(info.workRaw),
+    selfEval: (info.selfEval || '').trim(),
+    sourceFaithful: true,
+  }
+}
 
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
 
@@ -133,6 +149,7 @@ function buildSourceSections(info) {
   const selfEval = lines(info.selfEval)
   return {
     name: String(info.name ?? '').trim() || '候选人',
+    age: normalizeResumeAge(info.age),
     intent: String(info.intent ?? '').trim(),
     education: lines(info.education),
     skills: lines(info.skills),
@@ -160,6 +177,7 @@ export function buildSections(info) {
   const selfEvalBrief = clean(info.selfEval) || selfEval[0].split(/[；;]/)[0] + '。'
   return {
     name,
+    age: normalizeResumeAge(info.age),
     intent,
     education,
     skills: skillLines.length ? skillLines : [clean(info.skills) || '具备岗位所需的专业技能'],

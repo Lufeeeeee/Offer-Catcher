@@ -2,7 +2,7 @@
 // 与 docxFill 共用 slotAssociate 分区关联与 buildSections 内容；预览所见即下载所得。
 import { associateSlots } from './slotAssociate.js'
 import { buildSections } from './resumeOptimize.js'
-import { planFill, scrubText, identityText, fillIntentParts } from './fillPlan.js'
+import { planFill, fillArtwork, identityText, fillIntentParts } from './fillPlan.js'
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
@@ -36,7 +36,9 @@ export async function fillTemplate(template, info) {
   if (!res.ok) throw new Error('template fetch failed ' + res.status)
   const html = await res.text()
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  const els = [...doc.querySelectorAll('[data-slot]')]
+  // Table wrappers can carry the same annotation as their cells. Replacing a
+  // wrapper deletes all child fields, leaving later updates on detached nodes.
+  const els = [...doc.querySelectorAll('[data-slot]')].filter(el => !el.querySelector('[data-slot]'))
   const slots = els.map((el, i) => ({
     kind: el.getAttribute('data-slot'),
     text: el.textContent.replace(/\s+/g, ' ').trim(),
@@ -48,28 +50,33 @@ export async function fillTemplate(template, info) {
   }))
   const assoc = associateSlots(slots)
 
-  const { inject, list, hide, nameKeep, relabel, intentFallback } = planFill(assoc, sec)
+  const { fixed, inject, list, hide, nameKeep, relabel, intentFallback, ageFallback, contactFallback } = planFill(assoc, sec, template.id)
+  const identityFallback = [intentFallback, ageFallback, contactFallback].filter(Boolean).join(' · ')
   const sourceTexts = info.sourceFaithful === true ? new Set([...inject.values()].flatMap((paras) => paras.map(({ text }) => text)).concat([...list.values()])) : null
 
   for (const s of assoc) {
     const el = s.el
+    if (fixed) {
+      if (list.has(s)) {
+        setText(el, list.get(s))
+        el.style.whiteSpace = "pre-wrap"
+      }
+      continue
+    }
     if (s.kind === 'name') {
       setText(el, sec.name)
     } else if (s.kind === 'name-inline') {
-      el.innerHTML = el.innerHTML.replace(/(姓\s*名[:：]\s*)([一-鿿]{2,4}?)(?=[\s·•▶|：:，,。;；]|$|籍|贯|年|龄|身|高|政|治|民|族|学|历|专|业|生|日|性|别|出|毕|求|健|婚|爱|好|电|手|邮|地)/g, '$1' + esc(sec.name))
+      setText(el, list.get(s))
     } else if (s.kind === 'title') {
       if (s.fill === 'intent') setText(el, sec.intent || '未提及')
     } else if (s.kind === 'intent') {
-      const parts = el.children.length > 1 ? [...el.children] : [el]
+      const children = [...el.children]
+      const parts = children.length > 1 && children.every(child => child.tagName !== 'SPAN') ? children : [el]
       const current = parts.map((part) => part.textContent.replace(/\s+/g, ' ').trim())
       const next = fillIntentParts(current, sec)
       parts.forEach((part, i) => { if (next[i] !== current[i]) setText(part, next[i]) })
     } else if (s.kind === 'contact') {
-      const t = el.textContent
-      let val = null
-      if (/phone|info/.test(s.dataKind) || /(电话|手机|Tel|Phone)/i.test(t)) val = sec.contact.phone ? t.replace(/1[3-9]\d[\dXx*]{6,}\d*|1[3-9]\d{9}/g, sec.contact.phone) : ''
-      else if (/email/.test(s.dataKind) || /@|邮箱|Email/i.test(t)) val = sec.contact.email ? t.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, sec.contact.email) : ''
-      if (val !== null) setText(el, val)
+      if (list.has(s)) setText(el, list.get(s))
     } else if (s.kind === 'head') {
       if (relabel.has(s)) setText(el, relabel.get(s))
     } else if (s.kind === 'body') {
@@ -99,14 +106,14 @@ export async function fillTemplate(template, info) {
   while (walker.nextNode()) nodes.push(walker.currentNode)
   for (const n of nodes) {
     if (sourceTexts?.has(n.nodeValue)) continue
-    const v = scrubText(n.nodeValue, sec)
+    const v = fillArtwork(template.id, n.nodeValue, sec)
     if (v !== n.nodeValue) n.nodeValue = v
   }
-  if (intentFallback) {
+  if (identityFallback) {
     const content = doc.querySelector('.content') || doc.body
     const line = doc.createElement('div')
     line.setAttribute('style', 'text-align:center;font-size:11pt;overflow-wrap:anywhere;')
-    line.textContent = intentFallback
+    line.textContent = identityFallback
     content.prepend(line)
   }
 

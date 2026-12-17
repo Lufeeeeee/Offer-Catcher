@@ -92,6 +92,29 @@ test('history snapshots only requested fields and ground JD answer excerpts to l
   assert.ok(!store.getItem(PRACTICE_HISTORY_KEY).includes('not archived'))
 })
 
+test('the archived report preserves canonical scores and readiness without ungrounded evidence', () => {
+  const store = memoryStorage()
+  const scores = { technical: 90, expression: 78, resilience: 84, quantification: 59, structure: 77 }
+  const readiness = { status: 'repeat', currentTier: 2, reason: '说明怎样验证结果。', round: 1, quote: '我负责报名页' }
+  const e = entry('entry', 200)
+  e.rounds.push({ q: '你如何测试？', a: 'AI 代答。', assisted: true })
+  e.report = { ...e.report, scores, readiness, overview: { ...e.report.overview, roundScores: [80, 60], avgQuality: 80, semanticRounds: 1 } }
+  upsertPracticeHistory(e, store)
+  const [saved] = readPracticeHistory(store)
+  assert.deepEqual(saved.report.scores, scores)
+  assert.deepEqual(saved.report.readiness, readiness)
+  assert.equal(saved.report.overview.avgQuality, 80)
+  assert.equal(saved.report.overview.semanticRounds, 1)
+  assert.equal(saved.report.overview.assistedRounds, 1)
+  assert.equal(saved.rounds[1].assisted, true)
+  e.report.readiness = { ...readiness, quote: '不是回答原话' }
+  e.report.scores.technical = 120
+  upsertPracticeHistory(e, store)
+  const [updated] = readPracticeHistory(store)
+  assert.equal(updated.report.scores, undefined)
+  assert.equal(updated.report.readiness.quote, undefined)
+})
+
 test('a redo with a different question or rubric version cannot attach to the stored round', () => {
   const store = memoryStorage()
   const redo = { answer: '我负责报名页。', comparison: { question: '你在这个项目里负责什么？', rubricVersion: 1, type: 'project' } }

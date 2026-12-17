@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
-import App from './App.jsx'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import Home from './Home.jsx'
+
+const App = lazy(() => import('./App.jsx'))
 
 // 哈希路由：#/app → 应用本体；其余（#/、#features 等页内锚点）→ 首页。
 function getRoute() {
@@ -29,5 +30,10 @@ export default function Root() {
     }
   }, [route])
 
-  return route === 'app' ? <App /> : <Home />
+  if (route === 'home') return <Home />
+  return (
+    <Suspense fallback={<div role="status" className="grid min-h-dvh place-items-center bg-paper text-muted">正在打开工作台…</div>}>
+      <App />
+    </Suspense>
+  )
 }

@@ -131,16 +131,17 @@ test('简历 Agent 后端：模板/优化/生成/历史/再次下载', async (t)
     assert.deepEqual(new Uint8Array(await readFile(legacyDocx)), generated)
   })
 
-  await t.test('另一浏览器及无凭据请求无法枚举、读取、下载或删除所有者的记录', async () => {
-    const stranger = (route, method = 'GET') => fetch(base + route, { method, headers: { 'X-Resume-Owner': '4f'.repeat(32) } })
-    assert.deepEqual(await (await stranger('/api/resumes')).json(), [])
-    assert.equal((await stranger(`/api/resumes/${resumeId}/meta`)).status, 404)
-    assert.equal((await stranger(`/api/resumes/${resumeId}`)).status, 404)
-    assert.equal((await stranger(`/api/resumes/${resumeId}`, 'DELETE')).status, 404)
-    assert.equal((await fetch(base + '/api/resumes')).status, 401)
-    assert.equal((await fetch(base + `/api/resumes/${resumeId}/meta`)).status, 401)
-    assert.equal((await fetch(base + `/api/resumes/${resumeId}`)).status, 401)
-    assert.equal((await fetch(base + `/api/resumes/${resumeId}`, { method: 'DELETE' })).status, 401)
+  await t.test('属性：未知所有者或无凭据请求无法枚举、读取、下载或删除他人简历', async () => {
+    const routes = [[`/api/resumes/${resumeId}/meta`, 'GET'], [`/api/resumes/${resumeId}`, 'GET'], [`/api/resumes/${resumeId}`, 'DELETE']]
+    for (const token of [undefined, ...Array.from({ length: 8 }, (_, i) => `${i}`.repeat(64))]) {
+      const headers = token ? { 'X-Resume-Owner': token } : {}
+      const records = await fetch(base + '/api/resumes', { headers })
+      if (token) assert.deepEqual(await records.json(), [])
+      else assert.equal(records.status, 401)
+      for (const [route, method] of routes) {
+        assert.equal((await fetch(base + route, { method, headers })).status, token ? 404 : 401)
+      }
+    }
     assert.equal((await post(base, '/api/generate', { templateId: '单页44', info: INFO }, {})).status, 401)
     const mine = await owned(`/api/resumes/${resumeId}`)
     assert.equal(mine.status, 200)

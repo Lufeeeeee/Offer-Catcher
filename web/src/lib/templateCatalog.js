@@ -40,6 +40,7 @@ export function catalogTemplates(list) {
         catalogNo,
         colorFamily,
         density,
+        hasPhotoSlot: !!t.photos?.length,
       }
     })
 }

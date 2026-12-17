@@ -48,6 +48,7 @@ export async function listTemplates() {
     catalogNo: t.catalogNo,
     colorFamily: t.colorFamily,
     density: t.density,
+    hasPhotoSlot: t.hasPhotoSlot,
     pageW: t.pageW,
     pageH: t.pageH,
     color: t.color,

@@ -1,0 +1,240 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  AUTO_MODE, HOME_CARDS, MODE_ORDER, agentDisplayName, defaultAttachmentPrompt, isForcedAgent, modeConfig, modeTitle, modelLabel, normalizeMode, welcomeActions,
+} from '../src/lib/workspaceModes.js'
+import { filterAndGroupTasks, taskCategory, taskMatchesFilter, taskMatchesQuery } from '../src/lib/agents/sessionHistory.js'
+import { QA_AGENT, defaultSkillFor, getAgent, getSkill } from '../src/lib/agents/registry.js'
+import { resolveAgentSelection } from '../src/lib/agents/router.js'
+import { qaReply, buildQaMessages } from '../src/lib/agents/qaAdapter.js'
+import { isMarkdown, parseBlocks, parseInline } from '../src/lib/markdownLite.js'
+
+const LOCAL = { provider: 'local' }
+const REMOTE = { provider: 'custom', baseURL: 'https://qa.example/v1', apiKey: 'qa-secret', model: 'qa-model' }
+
+test('工作台模式：首页、AI 问答与四个专业 Agent 均有欢迎配置，自动调度归一为 null', () => {
+  assert.equal(normalizeMode(undefined), null)
+  assert.equal(normalizeMode(AUTO_MODE), null)
+  assert.equal(normalizeMode('unknown'), null)
+  assert.equal(normalizeMode('qa'), 'qa')
+  assert.equal(isForcedAgent('qa'), true)
+  assert.equal(isForcedAgent(null), false)
+  assert.equal(modeTitle(null), '新建对话')
+  assert.equal(modeTitle('resume'), '简历助手')
+  assert.equal(modeConfig('qa').label, 'AI 问答')
+  assert.deepEqual(MODE_ORDER, ['auto', 'qa', 'resume', 'interviewer', 'coach', 'job'])
+  assert.deepEqual(HOME_CARDS.map((card) => card.mode), ['resume', 'interviewer', 'job', 'coach'])
+  for (const mode of ['qa', 'resume', 'interviewer', 'coach', 'job']) {
+    assert.ok(welcomeActions(mode).length >= 2, `${mode} 缺少欢迎操作`)
+  }
+  assert.equal(welcomeActions(null).length, 0)
+  assert.equal(agentDisplayName('qa'), 'AI 问答')
+  assert.equal(agentDisplayName('resume'), '简历助手')
+  assert.equal(modelLabel({ provider: 'shared' }, { provider: 'shared' }), '共享远程模型')
+  assert.equal(modelLabel({ provider: 'custom' }, { provider: 'custom', model: 'demo-model' }), 'demo-model')
+  assert.equal(modelLabel({ provider: 'local' }, { provider: 'local' }), '本地模式')
+})
+
+test('历史会话：按模式与 Agent 归类，支持搜索标题和消息内容', () => {
+  const tasks = [
+    { id: 'qa-1', title: '解释闭包', context: { mode: 'qa' }, messages: [{ id: 'm1', role: 'assistant', kind: 'text', agentId: 'qa', text: '闭包是函数与其词法环境的组合' }] },
+    { id: 'resume-1', title: '简历修改', context: {}, messages: [{ id: 'm1', role: 'assistant', kind: 'resume-preview', agentId: 'resume', text: '已优化项目经历' }] },
+    { id: 'iv-1', title: '模拟面试', context: {}, messages: [{ id: 'm1', role: 'assistant', kind: 'question', agentId: 'interviewer', payload: { question: '请介绍一个高并发项目' } }] },
+    { id: 'coach-1', title: '复盘', context: {}, messages: [{ id: 'm1', role: 'assistant', kind: 'coach-summary', agentId: 'coach' }] },
+    { id: 'job-1', title: '岗位分析', context: {}, messages: [{ id: 'm1', role: 'assistant', kind: 'job-match', agentId: 'job', payload: { role: 'Java 开发工程师' } }] },
+    { id: 'other', title: '普通对话', context: {}, messages: [] },
+  ]
+  assert.deepEqual(tasks.map(taskCategory), ['qa', 'resume', 'interview', 'coach', 'job', 'other'])
+  assert.equal(taskMatchesFilter(tasks[2], 'interview'), true)
+  assert.equal(taskMatchesFilter(tasks[2], 'resume'), false)
+  assert.equal(taskMatchesQuery(tasks[0], '词法环境'), true)
+  assert.equal(taskMatchesQuery(tasks[2], '高并发'), true)
+  assert.equal(taskMatchesQuery(tasks[4], 'java'), true)
+  assert.equal(taskMatchesQuery(tasks[4], '不存在'), false)
+})
+
+test('历史会话：置顶单独分组，其余按今天/昨天/最近七天/更早划分并保持时间倒序', () => {
+  const now = new Date(2026, 11, 17, 15, 0, 0).getTime()
+  const day = 24 * 60 * 60 * 1000
+  const tasks = [
+    { id: 'pin', title: '置顶会话', pinned: true, updatedAt: now - 10 * day },
+    { id: 'today-a', title: '今天 A', updatedAt: now - 1000 },
+    { id: 'today-b', title: '今天 B', updatedAt: now - 5000 },
+    { id: 'yesterday', title: '昨天', updatedAt: now - day },
+    { id: 'week', title: '七天', updatedAt: now - 3 * day },
+    { id: 'earlier', title: '更早', updatedAt: now - 12 * day },
+  ]
+  const result = filterAndGroupTasks(tasks, { now })
+  assert.deepEqual(result.pinned.map((t) => t.id), ['pin'])
+  assert.deepEqual(result.groups.map((g) => [g.id, g.tasks.map((t) => t.id)]), [
+    ['today', ['today-a', 'today-b']],
+    ['yesterday', ['yesterday']],
+    ['week', ['week']],
+    ['earlier', ['earlier']],
+  ])
+  assert.equal(result.total, 6)
+  const filtered = filterAndGroupTasks(tasks, { now, filter: 'qa', query: '今天' })
+  assert.equal(filtered.total, 0)
+  const qa = filterAndGroupTasks([{ ...tasks[1], context: { mode: 'qa' } }], { now, filter: 'qa' })
+  assert.equal(qa.total, 1)
+})
+
+test('AI 问答是独立 Agent：可被 getAgent/getSkill 找到，但不改变 AGENTS 注册顺序', () => {
+  assert.equal(QA_AGENT.id, 'qa')
+  assert.equal(getAgent('qa').name, 'AI 问答')
+  assert.equal(getSkill('qa', 'qa.chat').exec, 'qaReply')
+  assert.equal(defaultSkillFor('qa').id, 'qa.chat')
+  assert.equal(defaultSkillFor('qa').mode, 'inline')
+})
+
+test('指定模式的消息直接分派到对应 Agent，不经过远程路由', () => {
+  assert.deepEqual(resolveAgentSelection('qa', '解释闭包'), { agentId: 'qa', skillId: 'qa.chat' })
+  assert.deepEqual(resolveAgentSelection('resume', '分析我的简历'), { agentId: 'resume', skillId: 'resume.analyze' })
+  assert.deepEqual(resolveAgentSelection('resume', '换一个蓝色模板'), { agentId: 'resume', skillId: 'resume.modify' })
+  assert.deepEqual(resolveAgentSelection('resume', '从零制作'), { agentId: 'resume', skillId: 'resume.generate' })
+  assert.deepEqual(resolveAgentSelection('interviewer', '请出一道面试题'), { agentId: 'interviewer', skillId: 'interview.quick' })
+  assert.deepEqual(resolveAgentSelection('interviewer', '开始完整模拟面试'), { agentId: 'interviewer', skillId: 'interview.full' })
+  assert.deepEqual(resolveAgentSelection('interviewer', '请深度追问细节'), { agentId: 'interviewer', skillId: 'interview.deep' })
+  assert.deepEqual(resolveAgentSelection('coach', '复盘最近练习'), { agentId: 'coach', skillId: 'coach.review' })
+  assert.deepEqual(resolveAgentSelection('coach', '查看完整报告'), { agentId: 'coach', skillId: 'coach.report' })
+  assert.deepEqual(resolveAgentSelection('job', '模拟招聘官筛选'), { agentId: 'job', skillId: 'job.screen' })
+  assert.deepEqual(resolveAgentSelection('job', '帮我分析岗位匹配度'), { agentId: 'job', skillId: 'job.match' })
+  assert.equal(resolveAgentSelection('unknown', '你好'), null)
+})
+
+test('AI 问答离线模式不发请求：基础话题本地回答，其余提示配置模型', async (t) => {
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => { calls += 1; throw new Error('不应请求网络') })
+  const greeting = await qaReply({ message: '你好', aiSettings: LOCAL, task: { messages: [] } })
+  assert.equal(greeting.messages[0].agentId, 'qa')
+  assert.match(greeting.messages[0].text, /你好/)
+  const tech = await qaReply({ message: '解释一下 JavaScript 闭包', aiSettings: LOCAL, task: { messages: [] } })
+  assert.equal(tech.messages[0].status, 'error')
+  assert.equal(tech.messages[0].payload.reason, 'not-configured')
+  assert.equal(calls, 0)
+})
+
+test('AI 问答远程模式流式输出，带多轮上下文、附件正文与长期记忆，不自动跳转其他 Agent', async (t) => {
+  const previous = globalThis.localStorage
+  const values = new Map()
+  globalThis.localStorage = { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, String(v)), removeItem: (k) => values.delete(k) }
+  t.after(() => { globalThis.localStorage = previous })
+  values.set('offer-catcher:agent-memory:v1', JSON.stringify({ version: 1, profile: { intent: '前端工程师' } }))
+  let sent
+  const encoder = new TextEncoder()
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    sent = JSON.parse(init.body)
+    const chunks = [
+      'data: {"choices":[{"delta":{"content":"## 闭包\\n\\n"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"函数与词法环境的组合。\\n\\n```js\\nconst a = 1\\n```"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]
+    return {
+      ok: true,
+      body: {
+        getReader: () => {
+          let i = 0
+          return { read: async () => i < chunks.length ? { done: false, value: encoder.encode(chunks[i++]) } : { done: true } }
+        },
+      },
+    }
+  })
+  const deltas = []
+  const task = { messages: [
+    { id: 'u1', role: 'user', kind: 'text', text: '上一轮问题' },
+    { id: 'a1', role: 'assistant', kind: 'text', text: '上一轮回答' },
+    { id: 'u2', role: 'user', kind: 'text', text: '解释闭包' },
+  ] }
+  const result = await qaReply({ message: '解释闭包', aiSettings: REMOTE, task, summary: { rawText: '附件正文：熟悉 JavaScript' }, onDelta: (full) => deltas.push(full) })
+  assert.equal(sent.stream, true)
+  assert.equal(sent.model, 'qa-model')
+  assert.equal(sent.messages[0].role, 'system')
+  assert.match(sent.messages[0].content, /前端工程师/)
+  assert.match(sent.messages[0].content, /附件正文/)
+  assert.deepEqual(sent.messages.slice(1, 3), [{ role: 'user', content: '上一轮问题' }, { role: 'assistant', content: '上一轮回答' }])
+  assert.equal(sent.messages.at(-1).content, '解释闭包')
+  assert.equal(sent.messages.filter((m) => m.content === '解释闭包').length, 1)
+  assert.equal(result.messages[0].agentId, 'qa')
+  assert.equal(result.messages[0].kind, 'text')
+  assert.match(result.messages[0].text, /## 闭包/)
+  assert.equal(deltas.length, 2)
+  assert.equal(sent.messages.some((m) => /不发送|qa-secret/.test(m.content)), false)
+  assert.equal(JSON.stringify(sent).includes('qa-secret'), false)
+})
+
+test('AI 问答上下文只保留文本对话，并限制历史条数', () => {
+  const messages = buildQaMessages({
+    message: '现在',
+    task: { messages: Array.from({ length: 30 }, (_, i) => ({ id: `m${i}`, role: i % 2 ? 'assistant' : 'user', kind: 'text', text: `消息${i}` })) },
+  })
+  assert.equal(messages.length, 1 + 12 + 1)
+  assert.equal(messages.at(-1).content, '现在')
+  assert.equal(messages[1].content, '消息18')
+})
+
+test('只上传附件未填写文字时，各模式使用对应 Agent 的默认指令', () => {
+  assert.equal(defaultAttachmentPrompt(null), '请阅读并总结这份附件内容。')
+  assert.equal(defaultAttachmentPrompt('auto'), '请阅读并总结这份附件内容。')
+  assert.equal(defaultAttachmentPrompt('qa'), '请阅读并总结附件内容。')
+  assert.equal(defaultAttachmentPrompt('resume'), '分析我的简历')
+  assert.equal(defaultAttachmentPrompt('interviewer'), '请出一道面试题')
+  assert.equal(defaultAttachmentPrompt('coach'), '复盘最近练习')
+  assert.equal(defaultAttachmentPrompt('job'), '帮我分析岗位匹配度')
+  assert.deepEqual(resolveAgentSelection('resume', defaultAttachmentPrompt('resume')), { agentId: 'resume', skillId: 'resume.analyze' })
+  assert.deepEqual(resolveAgentSelection('interviewer', defaultAttachmentPrompt('interviewer')), { agentId: 'interviewer', skillId: 'interview.quick' })
+  assert.deepEqual(resolveAgentSelection('coach', defaultAttachmentPrompt('coach')), { agentId: 'coach', skillId: 'coach.review' })
+  assert.deepEqual(resolveAgentSelection('job', defaultAttachmentPrompt('job')), { agentId: 'job', skillId: 'job.match' })
+  assert.deepEqual(resolveAgentSelection('qa', defaultAttachmentPrompt('qa')), { agentId: 'qa', skillId: 'qa.chat' })
+})
+
+test('Markdown 解析：标题、列表、代码块、表格与安全链接，不解析原始 HTML', () => {
+  const source = [
+    '## 标题 **重点**',
+    '',
+    '段落含 `code`、~~删除~~ 与 [链接](https://example.com)。',
+    '',
+    '- 第一项',
+    '- 第二项',
+    '',
+    '1. 有序一',
+    '2. 有序二',
+    '',
+    '| 名称 | 分数 |',
+    '| :--- | ---: |',
+    '| 张三 | 90 |',
+    '',
+    '```js',
+    'const a = 1 < 2',
+    '```',
+    '',
+    '> 引用',
+    '',
+    '---',
+    '',
+    '<script>alert(1)</script>',
+  ].join('\n')
+  assert.equal(isMarkdown(source), true)
+  assert.equal(isMarkdown('普通纯文本，没有任何格式'), false)
+  const blocks = parseBlocks(source)
+  assert.deepEqual(blocks.map((b) => b.type), ['heading', 'paragraph', 'list', 'list', 'table', 'code', 'quote', 'hr', 'paragraph'])
+  assert.equal(blocks[0].level, 2)
+  assert.equal(blocks[2].ordered, false)
+  assert.equal(blocks[3].ordered, true)
+  assert.deepEqual(blocks[4].headers, ['名称', '分数'])
+  assert.deepEqual(blocks[4].align, ['left', 'right'])
+  assert.deepEqual(blocks[4].rows, [['张三', '90']])
+  assert.equal(blocks[5].lang, 'js')
+  assert.equal(blocks[5].text, 'const a = 1 < 2')
+  assert.equal(blocks[8].text, '<script>alert(1)</script>')
+  const inline = parseInline('前 `a` **粗** *斜* [ok](https://example.com) [bad](javascript:alert(1))')
+  assert.deepEqual(inline.filter((t) => t.type !== 'text').map((t) => t.type), ['code', 'strong', 'em', 'link'])
+  assert.equal(inline.find((t) => t.type === 'link').href, 'https://example.com')
+  assert.equal(inline.some((t) => t.type === 'link' && t.href.startsWith('javascript')), false)
+  assert.ok(inline.filter((t) => t.type === 'text').map((t) => t.text).join('').includes('javascript:alert(1)'))
+})
+
+test('Markdown 未闭合代码块也能解析到结尾', () => {
+  const blocks = parseBlocks('说明\n\n```py\nprint(1)\n')
+  assert.deepEqual(blocks.map((b) => b.type), ['paragraph', 'code'])
+  assert.equal(blocks[1].text, 'print(1)')
+})

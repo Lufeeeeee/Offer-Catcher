@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { runAgentChat as runServerAgentChat } from '../server/agentChat.mjs'
-import { runAgentChat, runAgentFallback } from '../src/lib/agentChatLocal.js'
+import { polishResumeIntake, runAgentChat, runAgentFallback } from '../src/lib/agentChatLocal.js'
 
 const ENV_KEYS = ['AI_BASE_URL', 'AI_API_KEY', 'AI_MODEL']
 const SETTINGS = {
@@ -47,6 +47,29 @@ function useEnv(t, values) {
     else process.env[key] = values[key]
   }
 }
+
+test('制作简历润色只发送经历和自评，网络失败或改动事实时保留本机整理稿', async (t) => {
+  const info = { ...makeInfo(), age: '23', projectsRaw: '示例项目\n调整 2 处对齐问题' }
+  const requests = []
+  let output = { projectsRaw: '示例项目\n修正 2 处界面对齐问题。' }
+  useFetch(t, async (_, options) => {
+    requests.push(JSON.parse(options.body).messages)
+    if (!output) throw new Error('offline')
+    return modelResponse(JSON.stringify({ reply: '已润色', changes: output }))
+  })
+  const local = await polishResumeIntake(info, { provider: 'local' })
+  assert.equal(local.source, 'local')
+  assert.equal(requests.length, 0)
+  const polished = await polishResumeIntake(info, SETTINGS)
+  assert.equal(polished.source, 'remote')
+  assert.equal(polished.info.projectsRaw, output.projectsRaw)
+  assert.equal(polished.info.photoData, info.photoData)
+  assert.deepEqual(JSON.parse(requests[0].at(-1).content), { projectsRaw: info.projectsRaw, workRaw: info.workRaw, selfEval: info.selfEval })
+  assert.doesNotMatch(JSON.stringify(requests[0]), /photoData|13800138000|林然|不发送的私密字段/)
+  for (output of [{ projectsRaw: '示例项目\n修正 3 处界面对齐问题。' }, { projectsRaw: '虚构项目\n修正 2 处界面对齐问题。' }, { name: '更名' }, null]) {
+    assert.deepEqual(await polishResumeIntake(info, SETTINGS), local)
+  }
+})
 
 test('无模型回退：仅执行明确修改和清空，开放指令不修改', async (t) => {
   useEnv(t, {})

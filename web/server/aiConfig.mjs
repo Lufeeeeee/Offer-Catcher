@@ -106,8 +106,10 @@ export function createSharedAI(dataDir, {
     if (typeof body?.password !== 'string' || !timingSafeEqual(admin, hash(body.password))) {
       throw new SharedAiError(401, 'ADMIN_AUTH_FAILED', '管理员密码错误')
     }
+    const base = parseHttps(body?.baseURL)
+    if (base && !origins.has(base.origin)) throw new SharedAiError(400, 'SHARED_AI_ORIGIN_DENIED', '接口地址不在许可名单')
     const config = validateConfig(body, origins)
-    if (!config) throw new SharedAiError(400, 'VALIDATION_ERROR', '共享模型配置格式无效，或接口地址不在许可名单')
+    if (!config) throw new SharedAiError(400, 'VALIDATION_ERROR', '共享模型配置格式无效')
     await writeAtomic(configPath, JSON.stringify(config))
   }
 
@@ -119,10 +121,13 @@ export function createSharedAI(dataDir, {
     const input = validateChatInput(body)
     const config = await readConfig()
     if (!config) throw unavailable()
-    const timeout = AbortSignal.timeout(14_000)
+    const timeout = AbortSignal.timeout(60_000)
     const signal = clientSignal ? AbortSignal.any([clientSignal, timeout]) : timeout
     try {
-      const res = await fetchUpstream(`${config.baseURL}/chat/completions`, {
+      const base = new URL(config.baseURL)
+      const root = base.pathname.replace(/\/+$/, '') || '/v1'
+      const endpoint = `${base.origin}${root.endsWith('/chat/completions') ? root : `${root}/chat/completions`}`
+      const res = await fetchUpstream(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.apiKey}` },
         redirect: 'error',

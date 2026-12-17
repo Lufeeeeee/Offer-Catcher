@@ -1,73 +1,84 @@
 // 迷你 XML 解析器：仅用于 docx 的 WordprocessingML/VML，无依赖，Node 与浏览器通用
+const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }
+const escapeChar = (char) => escapes[char]
+const isSpace = (code) => code === 32 || (code >= 9 && code <= 13)
+  || (code > 127 && /\s/.test(String.fromCharCode(code)))
+
+function decodeEntity(_, entity) {
+  if (entity[0] !== '#') return entities[entity]
+  return String.fromCodePoint(entity[1] === 'x' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10))
+}
+
+const decode = (s) => s.includes('&') ? s.replace(/&(#x?[0-9a-fA-F]+|amp|lt|gt|quot|apos);/g, decodeEntity) : s
+
 export function parseXml(xml) {
   let i = 0
   const n = xml.length
-  function decode(s) {
-    return s.replace(/&(#x?[0-9a-fA-F]+|amp|lt|gt|quot|apos);/g, (_, e) => {
-      if (e[0] === '#') {
-        const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)
-        return String.fromCodePoint(code)
-      }
-      return { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[e]
-    })
+  const skipSpace = () => { while (isSpace(xml.charCodeAt(i))) i++ }
+  function readName(attribute) {
+    const start = i
+    while (i < n) {
+      const code = xml.charCodeAt(i)
+      if (code === 47 || code === 62 || (attribute && code === 61) || isSpace(code)) break
+      i++
+    }
+    return xml.slice(start, i)
+  }
+  function endOf(marker, start) {
+    const end = xml.indexOf(marker, start)
+    if (end < 0) throw new Error(`XML: missing ${marker}`)
+    return end
   }
   function skipMisc() {
-    for (;;) {
-      if (xml.startsWith('<?', i)) { i = xml.indexOf('?>', i) + 2; continue }
-      if (xml.startsWith('<!--', i)) { i = xml.indexOf('-->', i) + 3; continue }
-      if (xml.startsWith('<!', i)) { i = xml.indexOf('>', i) + 1; continue }
-      if (/\s/.test(xml[i] || '')) { i++; continue }
-      break
+    skipSpace()
+    while (xml.startsWith('<?', i) || xml.startsWith('<!', i)) {
+      if (xml.startsWith('<?', i)) i = endOf('?>', i + 2) + 2
+      else if (xml.startsWith('<!--', i)) i = endOf('-->', i + 4) + 3
+      else i = endOf('>', i + 2) + 1
+      skipSpace()
     }
   }
   function parseEl() {
-    // xml[i] === '<'
     i++
-    let start = i
-    while (i < n && !/[\s/>]/.test(xml[i])) i++
-    const tag = xml.slice(start, i)
+    const tag = readName(false)
     const attrs = {}
     for (;;) {
-      while (i < n && /\s/.test(xml[i])) i++
-      if (xml[i] === '/' ) { i += 2; return { type: 'el', tag, attrs, children: [] } }
+      skipSpace()
+      if (xml[i] === '/') { i += 2; return { type: 'el', tag, attrs, children: [] } }
       if (xml[i] === '>') { i++; break }
-      start = i
-      while (i < n && !/[\s=/>]/.test(xml[i])) i++
-      const name = xml.slice(start, i)
-      while (i < n && /\s/.test(xml[i])) i++
+      const name = readName(true)
+      skipSpace()
       let value = ''
       if (xml[i] === '=') {
         i++
-        while (i < n && /\s/.test(xml[i])) i++
-        const q = xml[i]
-        i++
-        start = i
-        while (i < n && xml[i] !== q) i++
-        value = decode(xml.slice(start, i))
-        i++
+        skipSpace()
+        const end = endOf(xml[i], i + 1)
+        value = decode(xml.slice(i + 1, end))
+        i = end + 1
       }
-      if (name) attrs[name] = value
+      if (!name) throw new Error('XML: missing attribute name')
+      attrs[name] = value
     }
     const children = []
     for (;;) {
       if (i >= n) break
       if (xml.startsWith('</', i)) {
-        const end = xml.indexOf('>', i)
-        i = end + 1
+        i = endOf('>', i + 2) + 1
         break
       }
-      if (xml.startsWith('<!--', i)) { i = xml.indexOf('-->', i) + 3; continue }
+      if (xml.startsWith('<!--', i)) { i = endOf('-->', i + 4) + 3; continue }
       if (xml.startsWith('<![CDATA[', i)) {
-        const end = xml.indexOf(']]>', i)
+        const end = endOf(']]>', i + 9)
         children.push({ type: 'text', value: xml.slice(i + 9, end) })
         i = end + 3
         continue
       }
       if (xml[i] === '<') { children.push(parseEl()); continue }
-      start = i
-      while (i < n && xml[i] !== '<') i++
-      const text = decode(xml.slice(start, i))
-      if (text) children.push({ type: 'text', value: text })
+      const start = i
+      const end = xml.indexOf('<', i)
+      i = end < 0 ? n : end
+      if (i > start) children.push({ type: 'text', value: decode(xml.slice(start, i)) })
     }
     return { type: 'el', tag, attrs, children }
   }
@@ -102,8 +113,8 @@ export function textOf(node) {
   return (node.children || []).map(textOf).join('')
 }
 
-const escText = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-const escAttr = (s) => escText(s).replace(/"/g, '&quot;')
+const escText = (s) => String(s).replace(/[&<>]/g, escapeChar)
+const escAttr = (s) => String(s).replace(/[&<>"]/g, escapeChar)
 
 // 序列化回 XML：保留 tag/attrs 前缀，空元素自闭合，文本/属性转义
 export function serializeXml(node) {

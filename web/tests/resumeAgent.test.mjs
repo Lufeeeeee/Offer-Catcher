@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { splitBlocks, buildResumeText, agentFileName } from '../src/lib/resumeAgent.js'
-import { optimizeResume } from '../src/lib/resumeOptimize.js'
+import { splitBlocks, buildResumeText, agentFileName, formatResumeIntake, isResumeIntakeMessage, parseResumeIntake, RESUME_INTAKE_TEMPLATE } from '../src/lib/resumeAgent.js'
+import { optimizeResume, organizeResumeIntake } from '../src/lib/resumeOptimize.js'
 import { parseResume } from '../src/lib/resumeParse.js'
 import { catalogTemplates, markTemplateRecent, normalizeTemplatePreferences, toggleTemplateFavorite } from '../src/lib/templateCatalog.js'
 
@@ -14,6 +14,35 @@ const INFO = {
   workRaw: '某互联网公司 · 软件开发实习生\n负责表格与表单组件的性能优化与单元测试。',
   selfEval: '关注工程效率与用户体验。',
 }
+
+test('填写模板接受中英文冒号、选填年龄和多段经历，空字段不生成假信息', () => {
+  const { info } = parseResumeIntake('姓名: 测试稿\r\n年龄（选填）：23 岁\r\n目标岗位：前端\r\n项目经历：示例项目\r\n修正 2 处对齐问题\r\n\r\n另一个项目\r\n- 实现搜索\r\n工作或实习经历：')
+  assert.equal(info.name, '测试稿')
+  assert.equal(info.age, '23')
+  assert.equal(info.intent, '前端')
+  assert.equal(info.projectsRaw, '示例项目\n修正 2 处对齐问题\n\n另一个项目\n- 实现搜索')
+  assert.equal(info.workRaw, '')
+  assert.deepEqual(parseResumeIntake(formatResumeIntake(info)).info, info)
+  assert.match(RESUME_INTAKE_TEMPLATE, /^姓名：\n年龄：/)
+  assert.equal(isResumeIntakeMessage('怎么填写姓名和年龄？'), false)
+  assert.equal(isResumeIntakeMessage(formatResumeIntake(info)), true)
+  assert.match(parseResumeIntake(RESUME_INTAKE_TEMPLATE).error, /姓名和求职意向/)
+  assert.match(parseResumeIntake('姓名：测试稿\n姓名：另一份稿').error, /出现了两次/)
+  assert.match(parseResumeIntake('姓名：测试稿\n求职意向：前端\n年龄：未知').error, /可.*留空/)
+  assert.equal(parseResumeIntake('姓名：测试稿\n求职意向：前端').info.age, '')
+  assert.equal(parseResumeIntake('姓名：测试稿', { requireIntent: false }).info.intent, '')
+  assert.match(parseResumeIntake('x'.repeat(4001)).error, /4000/)
+})
+
+test('本机整理保持原有事实和可选空分区，不引用旧优化器的通用扩写', () => {
+  const info = organizeResumeIntake({ name: '测试稿', education: '学校 | 专业', skills: '熟悉 React，Git', projectsRaw: '示例项目\n- 修正 2 处错误' })
+  assert.equal(info.education, '学校 · 专业')
+  assert.equal(info.skills, '熟悉 React、Git')
+  assert.equal(info.projectsRaw, '示例项目\n修正 2 处错误')
+  assert.equal(info.workRaw, '')
+  assert.equal(info.selfEval, '')
+  assert.equal(info.sourceFaithful, true)
+})
 
 test('splitBlocks：空行分段，首行标题其余描述', () => {
   const blocks = splitBlocks(INFO.projectsRaw)

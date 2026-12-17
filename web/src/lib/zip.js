@@ -68,28 +68,24 @@ export async function readZip(buf) {
     ptr += 46 + nameLen + extraLen + commentLen
   }
   const byName = new Map(entries.map((e) => [e.name, e]))
-  async function get(name) {
-    const e = byName.get(name)
-    if (!e) return null
-    // 本地头：30 字节固定 + nameLen + extraLen
-    const lo = e.offset
-    const nameLen = dv.getUint16(lo + 26, true)
-    const extraLen = dv.getUint16(lo + 28, true)
-    const start = lo + 30 + nameLen + extraLen
-    const raw = u8.subarray(start, start + e.compressedSize)
-    if (e.method === 0) return raw.slice()
-    if (e.method === 8) return inflateRaw(raw)
-    throw new Error('zip: unsupported method ' + e.method)
+  function compressedData(entry) {
+    const lo = entry.offset
+    const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true)
+    return u8.subarray(start, start + entry.compressedSize)
   }
-  // 原始压缩字节（不解压），用于未改动条目原样保留 method/crc/size
+  async function get(name) {
+    const entry = byName.get(name)
+    if (!entry) return null
+    const raw = compressedData(entry)
+    if (entry.method === 0) return raw.slice()
+    if (entry.method === 8) return inflateRaw(raw)
+    throw new Error('zip: unsupported method ' + entry.method)
+  }
   function getRaw(name) {
-    const e = byName.get(name)
-    if (!e) return null
-    const lo = e.offset
-    const nameLen = dv.getUint16(lo + 26, true)
-    const extraLen = dv.getUint16(lo + 28, true)
-    const start = lo + 30 + nameLen + extraLen
-    return { data: u8.slice(start, start + e.compressedSize), method: e.method, crc32: e.crc32, compressedSize: e.compressedSize, uncompressedSize: e.uncompressedSize }
+    const entry = byName.get(name)
+    if (!entry) return null
+    const { method, crc32, compressedSize, uncompressedSize } = entry
+    return { data: compressedData(entry).slice(), method, crc32, compressedSize, uncompressedSize }
   }
   return { entries, get, getRaw, names: () => entries.map((e) => e.name), has: (n) => byName.has(n) }
 }
@@ -98,69 +94,47 @@ export async function readZip(buf) {
 // 默认 stored；若条目带 method=8 + 原始压缩数据则原样保留（用于未改动条目）。
 export function writeZip(entries) {
   const encoder = new TextEncoder()
-  const locals = []
-  const centrals = []
-  let offset = 0
-  for (const e of entries) {
-    const nameBytes = encoder.encode(e.name)
-    const data = e.data instanceof Uint8Array ? e.data : new Uint8Array(e.data)
-    const method = e.method ?? 0
-    const crc = e.crc32 ?? crc32(data)
-    const csize = e.compressedSize ?? data.length
-    const usize = e.uncompressedSize ?? data.length
-    const local = new Uint8Array(30 + nameBytes.length + data.length)
-    const lv = new DataView(local.buffer)
-    lv.setUint32(0, 0x04034b50, true)
-    lv.setUint16(4, 20, true) // version needed
-    lv.setUint16(6, 0x0800, true) // UTF-8 flag
-    lv.setUint16(8, method, true)
-    lv.setUint16(10, 0, true) // time
-    lv.setUint16(12, 0x21, true) // date (1980-01-01)
-    lv.setUint32(14, crc, true)
-    lv.setUint32(18, csize, true)
-    lv.setUint32(22, usize, true)
-    lv.setUint16(26, nameBytes.length, true)
-    lv.setUint16(28, 0, true)
-    local.set(nameBytes, 30)
-    local.set(data, 30 + nameBytes.length)
-    locals.push(local)
+  let centralStart = 0
+  let centralSize = 0
+  const parts = entries.map((entry) => {
+    const name = encoder.encode(entry.name)
+    const data = entry.data instanceof Uint8Array ? entry.data : new Uint8Array(entry.data)
+    centralStart += 30 + name.length + data.length
+    centralSize += 46 + name.length
+    return { entry, name, data }
+  })
+  const out = new Uint8Array(centralStart + centralSize + 22)
+  const view = new DataView(out.buffer)
+  const u16 = (at, value) => view.setUint16(at, value, true)
+  const u32 = (at, value) => view.setUint32(at, value, true)
+  let local = 0
+  let central = centralStart
+  for (const { entry, name, data } of parts) {
+    u32(local, 0x04034b50)
+    u16(local + 4, 20)
+    u16(local + 6, 0x0800)
+    u16(local + 8, entry.method ?? 0)
+    u16(local + 12, 0x21)
+    u32(local + 14, entry.crc32 ?? crc32(data))
+    u32(local + 18, entry.compressedSize ?? data.length)
+    u32(local + 22, entry.uncompressedSize ?? data.length)
+    u16(local + 26, name.length)
+    out.set(name, local + 30)
+    out.set(data, local + 30 + name.length)
 
-    const central = new Uint8Array(46 + nameBytes.length)
-    const cv = new DataView(central.buffer)
-    cv.setUint32(0, 0x02014b50, true)
-    cv.setUint16(4, 20, true) // version made by
-    cv.setUint16(6, 20, true) // version needed
-    cv.setUint16(8, 0x0800, true)
-    cv.setUint16(10, method, true)
-    cv.setUint16(12, 0, true)
-    cv.setUint16(14, 0x21, true)
-    cv.setUint32(16, crc, true)
-    cv.setUint32(20, csize, true)
-    cv.setUint32(24, usize, true)
-    cv.setUint16(28, nameBytes.length, true)
-    cv.setUint16(30, 0, true) // extra
-    cv.setUint16(32, 0, true) // comment
-    cv.setUint16(34, 0, true) // disk
-    cv.setUint16(36, 0, true) // internal attrs
-    cv.setUint32(38, 0, true) // external attrs
-    cv.setUint32(42, offset, true)
-    central.set(nameBytes, 46)
-    centrals.push(central)
-    offset += local.length
+    u32(central, 0x02014b50)
+    u16(central + 4, 20)
+    // The central directory repeats the local header fields after its creator version.
+    out.copyWithin(central + 6, local + 4, local + 30)
+    u32(central + 42, local)
+    out.set(name, central + 46)
+    local += 30 + name.length + data.length
+    central += 46 + name.length
   }
-  const centralSize = centrals.reduce((s, c) => s + c.length, 0)
-  const eocd = new Uint8Array(22)
-  const ev = new DataView(eocd.buffer)
-  ev.setUint32(0, 0x06054b50, true)
-  ev.setUint16(8, entries.length, true)
-  ev.setUint16(10, entries.length, true)
-  ev.setUint32(12, centralSize, true)
-  ev.setUint32(16, offset, true)
-  const total = offset + centralSize + 22
-  const out = new Uint8Array(total)
-  let p = 0
-  for (const l of locals) { out.set(l, p); p += l.length }
-  for (const c of centrals) { out.set(c, p); p += c.length }
-  out.set(eocd, p)
+  u32(central, 0x06054b50)
+  u16(central + 8, entries.length)
+  u16(central + 10, entries.length)
+  u32(central + 12, centralSize)
+  u32(central + 16, centralStart)
   return out
 }

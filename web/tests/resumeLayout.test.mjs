@@ -31,6 +31,9 @@ test('explicit rendering sends only the approved fields and only to the same-ori
   const previous = globalThis.window
   globalThis.window = { isSecureContext: true }
   try {
+    await assert.rejects(requestResumeLayout('单页44', { name: '样例人', photoData: 'local-photo' }, {
+      fetcher: () => assert.fail('含照片简历不得发给排版服务'),
+    }), /只能在本机/)
     const result = await requestResumeLayout('单页44', { name: '样例人', token: 'omit-me', skills: 'React' }, {
       fetcher: async (url, options) => {
         assert.equal(url, '/api/render-resume')

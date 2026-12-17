@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { History, Trash2, X } from 'lucide-react'
 
-const control = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-line px-3 py-2 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
+const control = 'oc-btn border border-line focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
 const quiet = `${control} bg-white text-ink hover:bg-paper`
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -35,7 +35,7 @@ export default function PracticeHistory({ entries = [], onOpen, onDelete, onClos
       ref={dialog} aria-labelledby={headingId} aria-describedby={descriptionId}
       onCancel={(event) => { event.preventDefault(); close() }}
       onClick={(event) => { if (event.target === event.currentTarget) close() }}
-      className="m-auto max-h-[90vh] w-[calc(100%_-_2rem)] max-w-2xl overflow-y-auto rounded-[22px] bg-white p-0 text-ink shadow-float backdrop:bg-ink/40"
+      className="m-auto max-h-[90vh] w-[calc(100%_-_2rem)] max-w-2xl overflow-y-auto rounded-card bg-white p-0 text-ink shadow-float backdrop:bg-ink/40"
     >
       <div className="px-5 py-6 sm:px-7">
         <div className="flex items-start justify-between gap-4">
@@ -43,11 +43,11 @@ export default function PracticeHistory({ entries = [], onOpen, onDelete, onClos
             <h2 id={headingId} className="flex items-center gap-2 text-xl font-semibold tracking-tight"><History aria-hidden="true" size={20} className="text-coach" /> 练习历史</h2>
             <p id={descriptionId} className="mt-1.5 text-sm leading-6 text-muted">只在当前浏览器保留近期面试复盘。回看不影响正在进行的练习。</p>
           </div>
-          <button type="button" onClick={close} className={`${quiet} shrink-0`} aria-label="关闭练习历史"><X aria-hidden="true" size={16} /></button>
+          <button type="button" autoFocus onClick={close} className={`${quiet} shrink-0`} aria-label="关闭练习历史"><X aria-hidden="true" size={16} /></button>
         </div>
 
         {storageError && (
-          <p role="status" className="mt-4 rounded-lg border border-[#e5d8c5] bg-[#fbf6ee] p-3 text-xs leading-5 text-[#6f5127]">
+          <p role="status" className="mt-4 rounded-lg border border-warn-line bg-warn-soft p-3 text-xs leading-5 text-warn">
             浏览器未能更新练习历史。现有记录不受影响；请检查存储权限或空间后再试。
           </p>
         )}
@@ -71,7 +71,7 @@ export default function PracticeHistory({ entries = [], onOpen, onDelete, onClos
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      {onOpen && <button type="button" onClick={() => { setPending(null); onOpen(entry) }} className={`${control} border-transparent bg-ink text-white hover:bg-[#303239]`}>回看复盘</button>}
+                      {onOpen && <button type="button" onClick={() => { setPending(null); onOpen(entry) }} className={`${control} border-transparent bg-ink text-white hover:bg-ink-2`}>回看复盘</button>}
                       {onDelete && <button type="button" className={quiet} onClick={() => setPending(entry.id)} aria-label={`删除 ${title} 的练习记录`} aria-expanded={pending === entry.id}><Trash2 aria-hidden="true" size={14} /> 删除</button>}
                     </div>
                   </div>
@@ -79,7 +79,7 @@ export default function PracticeHistory({ entries = [], onOpen, onDelete, onClos
                     <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-paper p-2.5">
                       <p className="mr-auto text-xs leading-5 text-muted">删除这次复盘及其重练记录？</p>
                       <button type="button" onClick={() => setPending(null)} className={quiet}>保留</button>
-                      <button type="button" onClick={() => { setPending(null); onDelete(entry.id) }} className={`${control} border-[#a3504c] bg-white text-[#842f2b] hover:bg-[#fbf0ee]`}>确认删除</button>
+                      <button type="button" onClick={() => { setPending(null); onDelete(entry.id) }} className={`${control} border-danger-line bg-white text-danger-strong hover:bg-danger-soft`}>确认删除</button>
                     </div>
                   )}
                 </li>

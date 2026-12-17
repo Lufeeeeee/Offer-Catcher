@@ -881,15 +881,8 @@ export function scoreSession(rounds, settings, finalTier, summary, assessments =
   }
 }
 
-// The legacy quality counter is used only by the scripted demo, not as a hiring signal.
-export const SATISFACTION_START = 50
+export const SATISFACTION_START = 0
 export const SATISFACTION_MAX = 100
-
-// 满意度涨跌有区分度且节奏放缓：扎实（≥80）+8、良好（65–79）+5、一般（50–64）+2、
-// 空泛/承认无经验（40–49）-4、差（<40）-8——从 50 起需约 7 轮扎实回答才满，
-// 避免两三轮爆满；满分即触发自动录用结束面试。
-// 小白档（tier 1）以鼓励为主但同样放缓：+10/+7/+4/+2/+1，认真短答不扣分，
-// 敷衍/堆砌只轻扣；约 5 轮扎实回答可满，保留信心建立节奏。
 export function satisfactionDelta(quality, tier = 2) {
   if (tier <= 1) {
     if (quality.evasive) return -3
@@ -911,6 +904,16 @@ export function satisfactionDelta(quality, tier = 2) {
 
 export function nextSatisfaction(current, quality, tier = 2) {
   return clamp(current + satisfactionDelta(quality, tier))
+}
+
+export function interviewFeedback(current, quality, { tier = 2, remoteScore = null, demo = false } = {}) {
+  const feedbackTier = demo ? 1 : tier
+  const useRemote = remoteScore != null && !quality.evasive && !quality.stuffing
+  const evaluated = useRemote ? { ...quality, score: remoteScore } : quality
+  const value = nextSatisfaction(current, evaluated, feedbackTier)
+  const basis = quality.evasive ? '本地规则：未给出实质回答' : quality.stuffing ? '本地规则：疑似关键词堆砌'
+    : `${useRemote ? '模型评估' : '本地规则'}：回答质量 ${evaluated.score}/100`
+  return { value, delta: value - current, basis, tier: feedbackTier, celebrate: demo && value === SATISFACTION_MAX }
 }
 
 // 自动演示脚本：固定面试官提问与演示回答一一对应（不走远程随机出题，保证每次播放完全一致），

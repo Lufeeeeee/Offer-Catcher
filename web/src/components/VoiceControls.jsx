@@ -14,7 +14,7 @@ function MicrophoneCheck({ check, onToggle }) {
     <div className="border-t border-line pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex items-center gap-2 text-xs font-medium text-ink"><Mic size={14} aria-hidden="true" /> 麦克风电平</p>
-        <button type="button" onClick={onToggle} className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-line bg-white px-3 text-xs font-medium text-ink hover:border-accent focus-visible:outline-accent">
+        <button type="button" onClick={onToggle} className="oc-btn oc-btn-ghost focus-visible:outline-accent">
           {active ? '结束测试' : '测试麦克风'}
         </button>
       </div>
@@ -49,15 +49,15 @@ export default function VoiceControls({ preferences, onChange, microphoneTest = 
   }
 
   return (
-    <details className="group w-full rounded-xl border border-line bg-[#fafafb] text-left" onToggle={(event) => { if (!event.currentTarget.open && stopRef.current) stopTest() }}>
-      <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-3 text-xs font-medium text-ink focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+    <details className="group oc-inset w-full text-left" onToggle={(event) => { if (!event.currentTarget.open && stopRef.current) stopTest() }}>
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-inset px-3 text-xs font-medium text-ink focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
         <span className="flex items-center gap-2"><Volume2 size={15} aria-hidden="true" /> {microphoneTest ? '朗读与麦克风' : '朗读设置'}</span>
         <ChevronDown size={16} aria-hidden="true" className="shrink-0 text-muted motion-safe:transition-transform group-open:rotate-180" />
       </summary>
       <div className="space-y-3 border-t border-line px-3 pb-4 pt-3">
         {ttsSupported ? (
           <>
-            <label className="flex items-center justify-between gap-2 text-xs font-medium text-ink">
+            <label className="flex min-h-11 items-center justify-between gap-2 text-xs font-medium text-ink">
               自动朗读题目
               <input type="checkbox" checked={preferences.autoRead} onChange={(event) => onChange({ autoRead: event.target.checked })} className="h-4 w-4 accent-accent" />
             </label>
@@ -71,7 +71,7 @@ export default function VoiceControls({ preferences, onChange, microphoneTest = 
                 <input type="range" aria-label="朗读音量" min="0" max="1" step="0.05" value={preferences.volume} onChange={(event) => onChange({ volume: Number(event.target.value) })} className="w-full accent-accent" />
               </label>
             </div>
-            <p className="text-[11px] leading-5 text-muted">语速和音量在下次播放时生效。关闭自动朗读后，仍可手动播放题目。</p>
+            <p className="text-2xs leading-5 text-muted">语速和音量在下次播放时生效。关闭自动朗读后，仍可手动播放题目。</p>
           </>
         ) : <p className="text-xs leading-5 text-muted">此浏览器不支持朗读，仍可阅读题目并作答。</p>}
         {microphoneTest && <MicrophoneCheck check={check} onToggle={toggleTest} />}

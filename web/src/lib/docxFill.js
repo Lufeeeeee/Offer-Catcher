@@ -4,10 +4,26 @@ import { readZip, writeZip } from './zip.js'
 import { parseXml, serializeXml, els, el, deepEl, deepEls, textOf } from '../../scripts/xmlmini.mjs'
 import { associateSlots } from './slotAssociate.js'
 import { buildSections } from './resumeOptimize.js'
-import { planFill, scrubText, identityText, needPx, fillIntentParts } from './fillPlan.js'
+import { planFill, fillArtwork, scrubText, identityText, needPx, fillIntentParts } from './fillPlan.js'
 
 const norm = (s) => String(s || '').replace(/\s+/g, '').trim()
-const clone = (n) => JSON.parse(JSON.stringify(n))
+const clone = (n) => n.type === 'text' ? { ...n } : { ...n, attrs: { ...n.attrs }, children: n.children.map(clone) }
+const SPACING_KEYS = ['w:before', 'w:after', 'w:beforeLines', 'w:afterLines']
+const SHAPE_TAGS = new Set(['w:pict', 'w:drawing', 'mc:AlternateContent'])
+
+function hasShape(node) {
+  if (SHAPE_TAGS.has(node.tag)) return true
+  for (const child of node.children) if (child.type === 'el' && hasShape(child)) return true
+  return false
+}
+
+function setRunHalfSize(props, size) {
+  for (const tag of ['w:sz', 'w:szCs']) {
+    const value = el(props, tag)
+    if (value) value.attrs['w:val'] = String(size)
+    else props.children.push({ type: 'el', tag, attrs: { 'w:val': String(size) }, children: [] })
+  }
+}
 
 function navFrom(start, path) {
   let node = start
@@ -17,11 +33,6 @@ function navFrom(start, path) {
     if (!node) return null
   }
   return node
-}
-function parentOf(start, path) {
-  if (!path || !path.length) return { parent: null, idx: -1 }
-  const parent = navFrom(start, path.slice(0, -1))
-  return { parent, idx: path[path.length - 1] }
 }
 
 // 段落直接文本（仅 w:r/w:t，排除 pict/drawing/文本框）
@@ -35,7 +46,7 @@ function directText(p) {
 function firstRunProps(p) {
   for (const r of els(p, 'w:r')) {
     const rPr = el(r, 'w:rPr')
-    if (rPr) return clone(rPr)
+    if (rPr) return rPr
   }
   return null
 }
@@ -43,16 +54,10 @@ function makePara(pPr, rPr, text, bold, szHalf) {
   const runProps = rPr ? clone(rPr) : { type: 'el', tag: 'w:rPr', attrs: {}, children: [] }
   if (bold) {
     if (!el(runProps, 'w:b')) runProps.children.unshift({ type: 'el', tag: 'w:b', attrs: {}, children: [] })
-  } else {
+  } else if (bold === false) {
     runProps.children = runProps.children.filter((c) => c.tag !== 'w:b')
   }
-  if (szHalf) {
-    for (const t of ['w:sz', 'w:szCs']) {
-      const n = el(runProps, t)
-      if (n) n.attrs['w:val'] = String(szHalf)
-      else runProps.children.push({ type: 'el', tag: t, attrs: { 'w:val': String(szHalf) }, children: [] })
-    }
-  }
+  if (szHalf) setRunHalfSize(runProps, szHalf)
   const run = { type: 'el', tag: 'w:r', attrs: {}, children: [runProps, { type: 'el', tag: 'w:t', attrs: { 'xml:space': 'preserve' }, children: [{ type: 'text', value: text }] }] }
   const children = []
   if (pPr) children.push(clone(pPr))
@@ -75,7 +80,7 @@ function setParaText(p, text) {
 }
 // 仅移除直接文本 run，保留 pPr/形状 run/书签等结构（纯形状锚点段因此不会被清空）
 function clearPara(p) {
-  p.children = els(p).filter((c) => c.tag === 'w:pPr' || isShapeRun(c) || c.tag !== 'w:r')
+  p.children = els(p).filter((c) => c.tag !== 'w:r' || isShapeRun(c))
 }
 
 // 文本框内容替换为多段（克隆首段样式）
@@ -152,11 +157,7 @@ function setParaHalfSize(p, szHalf) {
   for (const r of els(p, 'w:r')) {
     let rp = el(r, 'w:rPr')
     if (!rp) { rp = { type: 'el', tag: 'w:rPr', attrs: {}, children: [] }; r.children.unshift(rp) }
-    for (const tag of ['w:sz', 'w:szCs']) {
-      const node = el(rp, tag)
-      if (node) node.attrs['w:val'] = String(szHalf)
-      else rp.children.push({ type: 'el', tag, attrs: { 'w:val': String(szHalf) }, children: [] })
-    }
+    setRunHalfSize(rp, szHalf)
   }
 }
 
@@ -204,7 +205,7 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
     const linePx = sp['w:lineRule'] === 'exact' || sp['w:lineRule'] === 'atLeast' ? line / 15 : (line ? (line / 240) * fontPx * 1.15 : fontPx * 2)
     const pad = (Number(sp['w:before'] || 0) + Number(sp['w:after'] || 0)) / 15 + (Number(sp['w:beforeLines'] || 0) + Number(sp['w:afterLines'] || 0)) / 100 * linePx
     const text = directText(p)
-    if (!text && (deepEl(p, 'w:pict') || deepEl(p, 'w:drawing') || deepEl(p, 'mc:AlternateContent'))) return fontPx * 1.3 + pad
+    if (!text && hasShape(p)) return fontPx * 1.3 + pad
     let width = 0
     for (const ch of text) width += /[一-鿿]/.test(ch) ? fontPx : fontPx * 0.55
     return Math.max(1, Math.ceil(width / Math.max(20, wPx - 8))) * linePx + pad
@@ -247,36 +248,41 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
     let spacing = el(pPr, 'w:spacing')
     if (!spacing) { spacing = { type: 'el', tag: 'w:spacing', attrs: {}, children: [] }; pPr.children.push(spacing) }
     if (exact && line) spacing.attrs['w:line'] = String(Math.round(line * scale))
-    for (const key of ['w:before', 'w:after', 'w:beforeLines', 'w:afterLines']) {
+    for (const key of SPACING_KEYS) {
       if (sp[key]) spacing.attrs[key] = String(Math.round(Number(sp[key]) * scale))
     }
     return Math.max(minHalf, Math.round(fontHalf * Math.max(0.5, scale)))
   }
 
+  const alternates = (template.altPaths || []).map(({ path, choice, fallback }) => ({
+    path: JSON.stringify(path),
+    choice: choice ? navFrom(root, choice) : null,
+    fallback: fallback ? navFrom(root, fallback) : null,
+  }))
+  const byPath = new Map()
+  for (const alternate of alternates) {
+    if (!byPath.has(alternate.path)) byPath.set(alternate.path, alternate)
+  }
   const slots = associateSlots(template.slots)
-  // 阶段1：解析所有槽位节点引用（先解析后修改，避免插入/删除导致路径索引失效）
+  // Resolve pointers before modifying the tree, since insertions change path indexes.
   const resolved = slots.map((s) => {
-    const node = navFrom(body, s.path)
-    const { parent, idx } = parentOf(body, s.path)
+    const parent = s.path?.length ? navFrom(body, s.path.slice(0, -1)) : null
+    const node = s.path?.length ? els(parent)[s.path.at(-1)] : body
     let txbxs = []
     let para = null
-    if (!node) return { s, node: null, parent, idx, txbxs, para }
+    if (!node) return { s, node: null, parent, txbxs, para }
     if (node.tag === 'w:p') {
       para = node
-    } else if (node.tag === 'w:txbxContent') {
-      // 槽位 path 直指文本框内容节点；同时填充 Choice 对应文本框（Word 优先渲染 Choice）
-      txbxs = [node]
-      const alt = (template.altPaths || []).find((a) => JSON.stringify(a.path) === JSON.stringify(s.path))
-      if (alt && alt.choice) { const n = navFrom(root, alt.choice); if (n && n !== node) txbxs.push(n) }
+    } else if (node.tag === 'w:txbxContent' || node.tag === 'mc:AlternateContent') {
+      const alt = byPath.get(JSON.stringify(s.path))
+      if (node.tag === 'w:txbxContent') {
+        txbxs = alt?.choice && alt.choice !== node ? [node, alt.choice] : [node]
+      } else {
+        txbxs = alt ? [alt.choice, alt.fallback].filter(Boolean) : []
+        if (!txbxs.length) txbxs = deepEls(node, 'w:txbxContent')
+      }
     } else if (node.tag === 'w:tc') {
       txbxs = [node]
-    } else if (node.tag === 'mc:AlternateContent') {
-      const alt = (template.altPaths || []).find((a) => JSON.stringify(a.path) === JSON.stringify(s.path))
-      if (alt) {
-        if (alt.choice) { const n = navFrom(root, alt.choice); if (n) txbxs.push(n) }
-        if (alt.fallback) { const n = navFrom(root, alt.fallback); if (n) txbxs.push(n) }
-      }
-      if (!txbxs.length) txbxs = deepEls(node, 'w:txbxContent')
     } else if (node.tag === 'w:pict' || node.tag === 'w:drawing') {
       const all = deepEls(node, 'w:txbxContent')
       if (all.length === 1) txbxs = all
@@ -291,17 +297,13 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
       const hit = cells.find((c) => norm(textOf(c)).startsWith(target.slice(0, 16)))
       if (hit) txbxs = [hit]
     }
-    return { s, node, parent, idx, txbxs, para }
+    return { s, node, parent, txbxs, para }
   })
 
-  // Choice/Fallback 文本框配对（修改前解析节点引用，填充后同步内容，确保 Word 渲染的 Choice 也含用户内容）
-  const altPairs = (template.altPaths || []).map((a) => ({
-    ch: a.choice ? navFrom(root, a.choice) : null,
-    fb: a.fallback ? navFrom(root, a.fallback) : null,
-  })).filter((p) => p.ch && p.fb && p.ch !== p.fb)
+  const altPairs = alternates.filter(({ choice, fallback }) => choice && fallback && choice !== fallback)
 
   // 阶段2：共享填充计划（与预览 templateFill 一致，键为槽位对象）
-  const plan = planFill(slots, sec)
+  const plan = planFill(slots, sec, template.id)
 
   // 窄框规范化：inject 槽继承标题窄缩进（有效宽<180px）时，改用兄弟长文段多数缩进（原明细列宽）
   for (const r of resolved) {
@@ -348,8 +350,7 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
   const applyHide = (r) => {
     if (r.para && r.parent && !filled.has(r.para)) {
       // 流式段落：直接移除以重排版面；锚点段落（含形状）仅清空文本
-      const hasShape = deepEl(r.para, 'w:pict') || deepEl(r.para, 'w:drawing') || deepEl(r.para, 'mc:AlternateContent')
-      if (hasShape) clearPara(r.para)
+      if (hasShape(r.para)) clearPara(r.para)
       else if (els(r.parent, 'w:p').length > 1) {
         const i = r.parent.children.indexOf(r.para)
         if (i >= 0) r.parent.children.splice(i, 1)
@@ -369,7 +370,8 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
         pPr0.children.push({ type: 'el', tag: 'w:ind', attrs: { 'w:left': r.flowInd.left, 'w:right': r.flowInd.right }, children: [] })
       }
       const pPr = el(r.para, 'w:pPr')
-      const rPr = firstRunProps(r.para)
+      const props = firstRunProps(r.para)
+      const rPr = props && clone(props)
       const fittedSz = r.s.box ? fitPara(r.para, paras, { w: r.s.box.w, h: availH(r.s.box) }, 20) : null
       setParaText(r.para, paras[0].text)
       setParaHalfSize(r.para, fittedSz)
@@ -394,12 +396,32 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
   for (const r of resolved) {
     const { s } = r
     if (!r.node) continue
+    if (plan.fixed) {
+      const value = plan.list.get(s)
+      if (value === undefined) continue
+      const paragraphs = value.split('\n').map(text => ({ text }))
+      if (r.para) {
+        setParaText(r.para, value)
+        if (!value) {
+          const props = el(r.para, 'w:pPr')
+          if (props) props.children = props.children.filter(c => c.tag !== 'w:numPr')
+        }
+      }
+      for (const tx of r.txbxs) {
+        const original = els(tx, 'w:p')
+        if (paragraphs.length === 1 && original.length === 1) {
+          setParaText(original[0], value)
+          if (value.length > s.text.length) setParaHalfSize(original[0], txSz(r, paragraphs))
+        }
+        else fillTxbx(tx, paragraphs, txSz(r, paragraphs))
+      }
+      markFilled(r)
+      continue
+    }
     if (s.kind === 'name') {
       applyText(r, sec.name)
     } else if (s.kind === 'name-inline') {
-      const repl = (t) => t.replace(/(姓\s*名[:：]\s*)([一-鿿]{2,4}?)(?=[\s·•▶|：:，,。;；]|$|籍|贯|年|龄|身|高|政|治|民|族|学|历|专|业|生|日|性|别|出|毕|求|健|婚|爱|好|电|手|邮|地)/g, '$1' + sec.name)
-      if (r.para) setParaText(r.para, repl(directText(r.para)))
-      for (const tx of r.txbxs) fillTxbx(tx, [{ text: repl(textOf(tx)), bold: false }])
+      applyText(r, plan.list.get(s))
     } else if (s.kind === 'title') {
       if (s.fill === 'intent') applyText(r, sec.intent || '未提及')
     } else if (s.kind === 'intent') {
@@ -412,13 +434,8 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
       if (r.para && fillIntentNode([r.para])) filled.add(r.para)
       for (const tx of r.txbxs) if (fillIntentNode(els(tx, 'w:p'))) filled.add(tx)
     } else if (s.kind === 'contact') {
-      if (plan.hide.has(s)) { applyHide(r); continue }
-      const dk = s['data-kind'] || ''
-      const t = r.para ? directText(r.para) : (r.txbxs[0] ? textOf(r.txbxs[0]) : '')
-      let val = null
-      if (/phone|信息|info/.test(dk) || /(电话|手机|Tel|Phone)/i.test(t)) val = sec.contact.phone ? t.replace(/1[3-9]\d[\dXx*]{6,}\d*|1[3-9]\d{9}/g, sec.contact.phone) : ''
-      else if (/email/.test(dk) || /@|邮箱|Email/i.test(t)) val = sec.contact.email ? t.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, sec.contact.email) : ''
-      if (val !== null) applyText(r, val)
+      if (plan.list.has(s)) applyText(r, plan.list.get(s))
+      else if (plan.hide.has(s)) applyHide(r)
     } else if (s.kind === 'head') {
       if (plan.relabel.has(s)) applyText(r, plan.relabel.get(s))
       else if (plan.hide.has(s)) applyHide(r)
@@ -433,17 +450,18 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
   }
 
   // 同步 Choice/Fallback：保留已填充一侧，镜像到另一侧，避免空侧覆盖用户内容
-  for (const p of altPairs) {
-    if (filled.has(p.ch) && !filled.has(p.fb)) p.fb.children = clone(p.ch.children)
-    else p.ch.children = clone(p.fb.children)
+  for (const { choice, fallback } of altPairs) {
+    if (filled.has(choice) && !filled.has(fallback)) fallback.children = choice.children.map(clone)
+    else choice.children = fallback.children.map(clone)
   }
 
   // 仅实际填充的文本框允许自动撑高，未触碰的原始形状保持 Word 原尺寸。
   const isFilledTextBox = (container) => {
+    if (plan.fixed) return false
     const tx = deepEl(container, 'w:txbxContent')
     if (!tx) return false
     if (filled.has(tx)) return true
-    return altPairs.some((p) => (p.ch === tx && filled.has(p.fb)) || (p.fb === tx && filled.has(p.ch)))
+    return altPairs.some(({ choice, fallback }) => (choice === tx && filled.has(fallback)) || (fallback === tx && filled.has(choice)))
   }
   for (const box of deepEls(root, 'wps:txbx')) {
     if (!isFilledTextBox(box)) continue
@@ -483,9 +501,10 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
 
   // 艺术字（v:textpath）姓名/样张 token 替换（WordArt 姓名不在 w:t 中）
   for (const tp of deepEls(root, 'v:textpath')) {
-    if (tp.attrs.string) tp.attrs.string = scrubText(tp.attrs.string, sec)
+    if (tp.attrs.string) tp.attrs.string = fillArtwork(template.id, tp.attrs.string, sec)
   }
-  if (plan.intentFallback) body.children.unshift(makePara(null, null, plan.intentFallback, false, 22))
+  const identityFallback = [plan.intentFallback, plan.ageFallback, plan.contactFallback].filter(Boolean).join(' · ')
+  if (identityFallback) body.children.unshift(makePara(null, null, identityFallback, false, 22))
 
   // 姓名兜底：纯图片姓名模板（无任何文本姓名）→ 顶部注入姓名段，确保姓名落位
   const allText = deepEls(root, 'w:t').map((n) => textOf(n)).join('') + deepEls(root, 'v:textpath').map((n) => n.attrs.string || '').join('')
@@ -512,26 +531,18 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
     for (const f of mine) {
       const p = f.p
       const newSz = Math.max(20, Math.round(paraSz(p) * scale))
-      for (const r of els(p, 'w:r')) {
-        let rp = el(r, 'w:rPr')
-        if (!rp) { rp = { type: 'el', tag: 'w:rPr', attrs: {}, children: [] }; r.children.unshift(rp) }
-        for (const t of ['w:sz', 'w:szCs']) {
-          const n = el(rp, t)
-          if (n) n.attrs['w:val'] = String(newSz)
-          else rp.children.push({ type: 'el', tag: t, attrs: { 'w:val': String(newSz) }, children: [] })
-        }
-      }
+      setParaHalfSize(p, newSz)
       const sp = kid(kid(p, 'w:pPr'), 'w:spacing')
       if (sp) {
         if (sp.attrs['w:line'] && (sp.attrs['w:lineRule'] === 'exact' || sp.attrs['w:lineRule'] === 'atLeast')) sp.attrs['w:line'] = String(Math.round(Number(sp.attrs['w:line']) * scale))
-        for (const k of ['w:before', 'w:after', 'w:beforeLines', 'w:afterLines']) if (sp.attrs[k]) sp.attrs[k] = String(Math.round(Number(sp.attrs[k]) * scale))
+        for (const k of SPACING_KEYS) if (sp.attrs[k]) sp.attrs[k] = String(Math.round(Number(sp.attrs[k]) * scale))
       }
     }
   }
 
   // 空段（表后/段间/单元格内 spacer）压到 1pt，避免撑出空白页
-  for (const p of deepEls(body, 'w:p')) {
-    if (directText(p) || deepEl(p, 'w:pict') || deepEl(p, 'w:drawing') || deepEl(p, 'mc:AlternateContent')) continue
+  for (const p of plan.fixed ? [] : deepEls(body, 'w:p')) {
+    if (directText(p) || hasShape(p)) continue
     let pPr = el(p, 'w:pPr')
     if (!pPr) { pPr = { type: 'el', tag: 'w:pPr', attrs: {}, children: [] }; p.children.unshift(pPr) }
     let sp = el(pPr, 'w:spacing')
@@ -544,10 +555,10 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
   }
 
   // 全空 spacer 行（单元格均无文本/形状）行高压到 1pt，回收版面防超页
-  for (const tr of deepEls(body, 'w:tr')) {
+  for (const tr of plan.fixed ? [] : deepEls(body, 'w:tr')) {
     const cells = els(tr, 'w:tc')
     if (!cells.length) continue
-    const allEmpty = cells.every((tc) => els(tc, 'w:p').every((p) => !directText(p) && !deepEl(p, 'w:pict') && !deepEl(p, 'w:drawing') && !deepEl(p, 'mc:AlternateContent')))
+    const allEmpty = cells.every((tc) => els(tc, 'w:p').every((p) => !directText(p) && !hasShape(p)))
     if (!allEmpty) continue
     let trPr = el(tr, 'w:trPr')
     if (!trPr) { trPr = { type: 'el', tag: 'w:trPr', attrs: {}, children: [] }; tr.children.unshift(trPr) }
@@ -561,7 +572,10 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
     atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII='),
     (char) => char.charCodeAt(0),
   )
-  const photoSet = await resolvePhotoPaths(zip, template.photos || [])
+  // The declared JPEG in 46 is the page background. Its portrait is a separate PNG.
+  const photoSet = template.id === '单页46' ? new Set(['word/media/image1.png'])
+    : template.id === '单页277' ? new Set(['word/media/image2.jpeg'])
+      : await resolvePhotoPaths(zip, template.photos || [])
   let ctXml = null
   if (photoSet.size) {
     ctXml = new TextDecoder().decode(await zip.get('[Content_Types].xml'))
@@ -586,8 +600,7 @@ export async function fillDocx(template, info, placeholderBytes, fetchAsset = fe
       newEntries.push({ name: e.name, data: png, method: 0 })
     } else {
       // 未改动条目原样保留压缩数据（method/crc/size 不变）
-      const raw = zip.getRaw(e.name)
-      newEntries.push({ name: e.name, data: raw.data, method: raw.method, crc32: raw.crc32, compressedSize: raw.compressedSize, uncompressedSize: raw.uncompressedSize })
+      newEntries.push({ name: e.name, ...zip.getRaw(e.name) })
     }
   }
   return writeZip(newEntries)

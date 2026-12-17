@@ -80,21 +80,26 @@ test('shared settings and metadata cannot carry credentials; explicit shared req
   assert.ok(!JSON.stringify([...data.values()]).includes(CUSTOM.apiKey))
 })
 
-test('native shared mode stays offline without an HTTPS build origin; web proxy permits HTTP loopback only', async (t) => {
+test('property: native shared mode stays offline without a configured HTTPS origin', async (t) => {
   replaceGlobal(t, 'window', { Capacitor: { isNativePlatform: () => true } })
   let calls = 0
   replaceGlobal(t, 'fetch', async () => { calls++; throw new Error('Network must not be used') })
   assert.equal(sharedApiAvailable(), false)
   assert.equal(await fetchCloudConfig(), null)
   await assert.rejects(chatRemote({ provider: 'shared' }, MESSAGES), /未启用/)
-  for (const url of ['http://provider.example', 'https://name:pwd@provider.example', 'https://provider.example/path', 'https://provider.example/?anything', 'https://provider.example/#anything']) {
-    assert.equal(parseSharedOrigin(url), null)
-    assert.equal(safeApiTarget(url), null)
+  for (const host of ['provider.example', '127.0.0.1:8081', 'localhost', '[::1]:8081']) {
+    for (const scheme of ['https:', 'http:']) {
+      const origin = `${scheme}//${host}`
+      assert.equal(parseSharedOrigin(origin), scheme === 'https:' ? origin : null)
+      assert.equal(safeApiTarget(origin), scheme === 'https:' || host !== 'provider.example' ? origin : null)
+    }
+    for (const suffix of ['/path', '/?anything', '/#anything']) {
+      assert.equal(parseSharedOrigin(`https://${host}${suffix}`), null)
+      assert.equal(safeApiTarget(`https://${host}${suffix}`), null)
+    }
+    assert.equal(parseSharedOrigin(`https://name:pwd@${host}`), null)
+    assert.equal(safeApiTarget(`https://name:pwd@${host}`), null)
   }
-  assert.equal(parseSharedOrigin('https://provider.example'), 'https://provider.example')
-  assert.equal(safeApiTarget('https://provider.example'), 'https://provider.example')
-  assert.equal(parseSharedOrigin('http://127.0.0.1:8081'), null)
-  assert.equal(safeApiTarget('http://127.0.0.1:8081'), 'http://127.0.0.1:8081')
   assert.equal(calls, 0)
 })
 
@@ -106,6 +111,46 @@ test('an insecure web page cannot send shared model content or credentials', asy
   await assert.rejects(chatRemote({ provider: 'shared' }, MESSAGES), /未启用/)
   await assert.rejects(postAdminConfig('mock-password', CUSTOM), /HTTPS/)
   assert.equal(calls, 0)
+})
+
+test('property: private IPv4 HTTP can use shared chat but never send administrator credentials', async (t) => {
+  const location = { protocol: 'http:', hostname: '' }
+  replaceGlobal(t, 'window', { isSecureContext: false, location })
+  let calls = 0
+  replaceGlobal(t, 'fetch', async () => { calls++; throw new Error('Administrator credentials must not be sent') })
+  for (const prefix of ['10.0', '192.168', ...Array.from({ length: 16 }, (_, i) => `172.${i + 16}`)]) {
+    for (const host of [1, 128, 254]) {
+      location.hostname = `${prefix}.${host}.${255 - host}`
+      assert.equal(sharedApiAvailable(), true, location.hostname)
+      await assert.rejects(postAdminConfig('mock-password', CUSTOM), /HTTPS/)
+    }
+  }
+  for (const hostname of ['172.15.0.1', '172.32.0.1', '192.169.0.1', 'public.example']) {
+    location.hostname = hostname
+    assert.equal(sharedApiAvailable(), false, hostname)
+  }
+  location.hostname = 'localhost'
+  assert.equal(sharedApiAvailable(), true)
+  assert.equal(calls, 0)
+})
+
+test('property: a custom endpoint suffix is appended exactly once', async (t) => {
+  let actual
+  replaceGlobal(t, 'fetch', async (url) => {
+    actual = url
+    return Response.json({ choices: [{ message: { content: 'Sample reply' } }] })
+  })
+  for (const origin of ['https://provider.example', 'https://provider.example:8443', 'http://127.0.0.1:8090']) {
+    for (const prefix of ['/v1', '/v2', '/compat/api/v3']) {
+      const expected = `${origin}${prefix}/chat/completions`
+      for (const baseURL of [`${origin}${prefix}`, `${origin}${prefix}/`, expected, `${expected}/ `]) {
+        assert.equal(await chatRemote({ ...CUSTOM, baseURL }, MESSAGES), 'Sample reply')
+        assert.equal(actual, expected, baseURL)
+      }
+    }
+    await chatRemote({ ...CUSTOM, baseURL: `${origin}/` }, MESSAGES)
+    assert.equal(actual, `${origin}/v1/chat/completions`)
+  }
 })
 
 test('device resume generation uses only public template assets and exports despite storage failures', async (t) => {
