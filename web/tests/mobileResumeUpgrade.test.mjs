@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { resumeTemplate, resumeOptimizeContent, resumeTemplates, resumeSelectTemplate, resumeExport, resumeHistory } from '../src/lib/agents/resumeAdapter.js'
+import { resumeTemplate, resumeOptimizeContent, resumeTemplates, resumeHistory } from '../src/lib/agents/resumeAdapter.js'
 import { parseResumeIntake, formatResumeIntake } from '../src/lib/resumeAgent.js'
+import { parseResumeFields, formatResumeFields, optimizeResumeText, countResumeFields, RESUME_FIELDS_TEMPLATE, numbersIn } from '../src/lib/resumeText.js'
+import { routeMessage, resolveAgentSelection } from '../src/lib/agents/router.js'
+import { TEMPLATE_LIBRARY_ZIP, templateDownloadUrl, templateFileName } from '../src/lib/templateCatalog.js'
 import { createRecognizer, createNativeSpeechPlayer, mergeSpeechDraft } from '../src/lib/speech.js'
 
 const LOCAL = { provider: 'local' }
@@ -18,106 +21,161 @@ function useLocalStorage(t, store) {
 
 const FILLED = [
   '姓名：林然',
+  '年龄：23',
   '求职意向：前端工程师',
   '教育背景：示例大学 | 计算机科学 | 本科',
   '专业技能：React，TypeScript，Vite',
   '项目经历：订单系统',
   '负责订单页面重构，首屏加载时间降低 40%',
+  '工作或实习经历：示例公司 | 前端实习生\n参与组件库开发，整理 12 个通用组件',
   '自我评价：认真负责',
   '联系方式：13800138000',
 ].join('\n')
 
-test('简历模板技能：输出填写模板文字与可挑选的模板卡片，不打开独立页面', async (t) => {
+test('简历模板技能：输出 9 项填写模板文字 + 模板库下载卡片，不制作简历、不打开独立页面', async (t) => {
   useLocalStorage(t, memoryStorage())
   const result = await resumeTemplate({ message: '帮我制作一份简历', aiSettings: LOCAL, task: { context: {}, messages: [] } })
   const text = result.messages.find((m) => m.kind === 'text')
   assert.match(text.text, /姓名：/)
+  assert.match(text.text, /年龄：/)
   assert.match(text.text, /求职意向：/)
+  assert.match(text.text, /教育背景：/)
+  assert.match(text.text, /专业技能：/)
   assert.match(text.text, /项目经历：/)
+  assert.match(text.text, /工作或实习经历：/)
+  assert.match(text.text, /自我评价：/)
+  assert.match(text.text, /联系方式：/)
   assert.equal(result.messages.some((m) => m.kind === 'handoff'), false)
   const picker = result.messages.find((m) => m.kind === 'resume-templates')
   assert.ok(picker)
+  assert.equal(picker.payload.mode, 'download')
+  assert.equal(picker.payload.zipUrl, TEMPLATE_LIBRARY_ZIP)
+  assert.ok(picker.payload.zipName.endsWith('.zip'))
   assert.ok(picker.payload.templates.length >= 2)
   assert.ok(picker.payload.total >= picker.payload.templates.length)
-  assert.ok(picker.payload.templates.every((item) => item.id && item.name && item.colorFamily))
+  assert.ok(picker.payload.templates.every((item) => item.id && item.name && item.downloadUrl && item.fileName === `${item.id}.docx`))
 })
 
-test('简历优化技能：解析用户填写的模板文字，本地优化并输出优化后的内容与预览卡，不编造数字', async (t) => {
+test('模板库技能：提供整包下载与单个 Word 模板下载地址，不生成简历', async (t) => {
   useLocalStorage(t, memoryStorage())
-  const saved = []
-  const ctx = {
-    message: FILLED, aiSettings: LOCAL, task: { id: 'task-opt', context: {}, messages: [] }, taskScoped: true,
-    saveVersion: (info, meta) => { saved.push({ info, meta }); return { version: 1, id: 'rv-1', previousVersionId: null } },
-  }
-  const result = await resumeOptimizeContent(ctx)
-  const text = result.messages.find((m) => m.kind === 'text')
-  assert.match(text.text, /已优化你的简历内容/)
-  assert.match(text.text, /姓名：林然/)
-  assert.match(text.text, /40%/)
-  const preview = result.messages.find((m) => m.kind === 'resume-preview')
-  assert.ok(preview)
-  assert.equal(preview.payload.version, 1)
-  assert.equal(preview.payload.info.name, '林然')
-  assert.equal(preview.payload.info.intent, '前端工程师')
-  assert.equal(saved.length, 1)
+  const result = await resumeTemplates({ aiSettings: LOCAL, task: { context: {}, messages: [] } })
+  assert.match(result.messages[0].text, /模板库|下载/)
+  const picker = result.messages.find((m) => m.kind === 'resume-templates')
+  assert.ok(picker)
+  assert.equal(picker.payload.mode, 'download')
+  assert.equal(picker.payload.zipUrl, '/templates/单页简历326款.zip')
+  assert.equal(templateDownloadUrl('单页44'), '/templates/docx/%E5%8D%95%E9%A1%B544.docx')
+  assert.equal(templateFileName('单页44'), '单页44.docx')
+  assert.equal(result.messages.some((m) => m.kind === 'resume-preview'), false)
+})
+
+test('9 项模板解析与优化：只润色表达、保留用户数字，不编造经历', () => {
+  for (const label of ['姓名', '年龄', '求职意向', '教育背景', '专业技能', '项目经历', '工作或实习经历', '自我评价', '联系方式']) assert.match(RESUME_FIELDS_TEMPLATE, new RegExp(`^${label}：`, 'm'))
+  assert.equal(countResumeFields(parseResumeFields(RESUME_FIELDS_TEMPLATE)), 0)
+  const filled = parseResumeFields(FILLED)
+  assert.equal(filled.name, '林然')
+  assert.equal(filled.intent, '前端工程师')
+  assert.equal(filled.projectsRaw, '订单系统\n负责订单页面重构，首屏加载时间降低 40%')
+  const optimized = optimizeResumeText(filled)
+  assert.equal(optimized.name, '林然')
+  assert.equal(optimized.intent, '前端工程师')
+  assert.match(optimized.education, /·/)
+  assert.match(optimized.skills, /前端开发|其他技能/)
+  assert.match(optimized.projectsRaw, /40%/)
+  assert.match(optimized.selfEval, /求职方向为前端工程师/)
+  assert.deepEqual(numbersIn(formatResumeFields(optimized)), numbersIn(formatResumeFields(filled)))
+  const text = formatResumeFields(optimized)
+  assert.match(text, /^姓名：林然/m)
+  assert.match(text, /^联系方式：13800138000/m)
+  assert.equal(countResumeFields(parseResumeFields(text)), 9)
+  assert.equal(parseResumeFields(text).age, '23')
+  assert.match(optimized.workRaw, /12 个通用组件/)
+})
+
+test('简历优化技能：解析用户填写的 9 项模板，只输出优化后的简历文字，不生成预览卡或下载文件', async (t) => {
+  useLocalStorage(t, memoryStorage())
+  const result = await resumeOptimizeContent({ message: FILLED, aiSettings: LOCAL, task: { id: 'task-opt', context: {}, messages: [] }, taskScoped: true })
+  assert.equal(result.messages.length, 1)
+  assert.equal(result.messages[0].kind, 'text')
+  assert.match(result.messages[0].text, /已优化你的简历文字/)
+  assert.match(result.messages[0].text, /姓名：林然/)
+  assert.match(result.messages[0].text, /求职意向：前端工程师/)
+  assert.match(result.messages[0].text, /40%/)
+  assert.equal(result.messages.some((m) => m.kind === 'resume-preview' || m.kind === 'document'), false)
   assert.equal(result.contextPatch.resumeInfo.name, '林然')
-  // 只保留用户提供的数字，不新增虚构数字
-  const numbers = (formatResumeIntake(result.contextPatch.resumeInfo).match(/\d+/g) || []).sort()
-  assert.deepEqual(numbers, ['13800138000', '40'].sort())
-  // 优化后的文本仍可被模板解析
-  const roundTrip = parseResumeIntake(formatResumeIntake(result.contextPatch.resumeInfo))
+  assert.equal(result.contextPatch.resumeInfo.intent, '前端工程师')
+  assert.deepEqual(numbersIn(result.messages[0].text), numbersIn(FILLED))
+  const roundTrip = parseResumeIntake(formatResumeFields(result.contextPatch.resumeInfo))
   assert.equal(roundTrip.error, undefined)
   assert.equal(roundTrip.info.intent, '前端工程师')
+})
+
+test('简历优化技能远程润色：保留数字与字段，模型新增数字时回退本地优化结果', async (t) => {
+  useLocalStorage(t, memoryStorage())
+  const REMOTE = { provider: 'custom', baseURL: 'https://opt.example/v1', apiKey: 'k', model: 'm' }
+  const originalFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = originalFetch })
+  const polished = [
+    '姓名：林然', '年龄：23', '求职意向：前端工程师', '教育背景：示例大学 · 计算机科学 · 本科',
+    '专业技能：前端开发：React、TypeScript、Vite', '项目经历：订单系统', '负责订单页面重构，首屏加载时间降低 40%。',
+    '工作或实习经历：示例公司 · 前端实习生', '参与组件库开发，整理 12 个通用组件。',
+    '自我评价：认真负责。', '联系方式：13800138000',
+  ].join('\n')
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: polished } }] }) })
+  const good = await resumeOptimizeContent({ message: FILLED, aiSettings: REMOTE, task: { id: 't1', context: {}, messages: [] }, taskScoped: true })
+  assert.match(good.messages[0].text, /已由 AI 模型润色表达/)
+  assert.match(good.messages[0].text, /订单系统/)
+  assert.deepEqual(numbersIn(good.messages[0].text.split('已优化你的简历文字')[1] || ''), numbersIn(FILLED))
+  // 模型编造新数字 → 丢弃远程结果，保留本地优化
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: `${polished}，性能提升 300%` } }] }) })
+  const bad = await resumeOptimizeContent({ message: FILLED, aiSettings: REMOTE, task: { id: 't2', context: {}, messages: [] }, taskScoped: true })
+  assert.doesNotMatch(bad.messages[0].text, /300%/)
+  assert.doesNotMatch(bad.messages[0].text, /已由 AI 模型润色/)
 })
 
 test('简历模板技能在收到已填写内容时自动进入优化流程', async (t) => {
   useLocalStorage(t, memoryStorage())
   const result = await resumeTemplate({ message: FILLED, aiSettings: LOCAL, task: { id: 'task-auto', context: {}, messages: [] }, taskScoped: true })
-  assert.ok(result.messages.some((m) => m.kind === 'resume-preview'))
-  assert.match(result.messages[0].text, /已优化你的简历内容/)
-})
-
-test('简历优化技能：无法识别内容时输出填写模板引导', async (t) => {
-  useLocalStorage(t, memoryStorage())
-  const result = await resumeOptimizeContent({ message: '随便写点什么', aiSettings: LOCAL, task: { context: {}, messages: [] }, taskScoped: true })
-  assert.match(result.messages[0].text, /简历模板|模板填写/)
+  assert.match(result.messages[0].text, /已优化你的简历文字/)
   assert.equal(result.messages.some((m) => m.kind === 'resume-preview'), false)
 })
 
-test('选择简历模板：列出模板、应用指定模板并生成预览，支持模板名称或编号', async (t) => {
+test('简历优化技能：无法识别内容时输出 9 项填写模板引导', async (t) => {
   useLocalStorage(t, memoryStorage())
-  const list = await resumeTemplates({ aiSettings: LOCAL, task: { context: {}, messages: [] } })
-  assert.ok(list.messages.some((m) => m.kind === 'resume-templates'))
-  const emptySelect = await resumeSelectTemplate({ args: { templateId: '单页44' }, message: '', aiSettings: LOCAL, task: { context: {}, messages: [] }, taskScoped: true })
-  assert.match(emptySelect.messages[0].text, /已选择模板/)
-  assert.equal(emptySelect.contextPatch.templateId, '单页44')
-  const withInfo = await resumeSelectTemplate({
-    args: { templateId: '单页44' }, message: '', aiSettings: LOCAL,
-    task: { id: 'task-tpl', context: { resumeInfo: { name: '林然', intent: '前端工程师', skills: 'React', projectsRaw: '订单系统\n负责页面重构，首屏加载降低 40%' } }, messages: [] },
-    saveVersion: (info, meta) => ({ version: 2, id: 'rv-2', meta }),
-  })
-  assert.ok(withInfo.messages.some((m) => m.kind === 'resume-preview'))
-  assert.equal(withInfo.preferences.templateId, '单页44')
-  const byMessage = await resumeSelectTemplate({ args: {}, message: '用单页44模板', aiSettings: LOCAL, task: { context: {}, messages: [] }, taskScoped: true })
-  assert.equal(byMessage.contextPatch.templateId, '单页44')
-  const missing = await resumeSelectTemplate({ args: { templateId: '不存在' }, message: '', aiSettings: LOCAL, task: { context: {}, messages: [] } })
-  assert.match(missing.messages[0].text, /没有找到模板/)
+  const result = await resumeOptimizeContent({ message: '随便写点什么', aiSettings: LOCAL, task: { context: {}, messages: [] }, taskScoped: true })
+  assert.match(result.messages[0].text, /简历模板|模板填写/)
+  assert.match(result.messages[0].text, /姓名：/)
+  assert.equal(result.messages.some((m) => m.kind === 'resume-preview'), false)
 })
 
-test('导出与我的简历：无内容时输出模板，有内容时输出下载卡片，历史记录在对话内列出', async (t) => {
-  const store = memoryStorage()
-  useLocalStorage(t, store)
-  const emptyExport = await resumeExport({ aiSettings: LOCAL, task: { context: {}, messages: [] }, taskScoped: true })
-  assert.match(emptyExport.messages[0].text, /简历模板/)
-  const exportResult = await resumeExport({
-    aiSettings: LOCAL,
-    task: { id: 'task-exp', context: { resumeInfo: { name: '林然', intent: '前端工程师', skills: 'React' } }, messages: [] },
-    saveVersion: (info, meta) => ({ version: 1, id: 'rv-1', meta }),
-  })
-  assert.match(exportResult.messages[0].text, /当前简历内容如下/)
-  assert.ok(exportResult.messages.some((m) => m.kind === 'resume-preview'))
-  const emptyHistory = await resumeHistory({ aiSettings: LOCAL })
-  assert.match(emptyHistory.messages[0].text, /简历模板/)
+test('我的简历：优先展示当前会话优化后的文字，并附模板库下载入口', async (t) => {
+  useLocalStorage(t, memoryStorage())
+  const empty = await resumeHistory({ aiSettings: LOCAL, task: { context: {}, messages: [] }, taskScoped: true })
+  assert.match(empty.messages[0].text, /简历模板/)
+  assert.ok(empty.messages.some((m) => m.kind === 'resume-templates'))
+  const filled = await resumeHistory({ aiSettings: LOCAL, task: { context: { resumeInfo: { name: '林然', intent: '前端工程师', skills: 'React' } }, messages: [] } })
+  assert.match(filled.messages[0].text, /当前会话的简历文字/)
+  assert.match(filled.messages[0].text, /姓名：林然/)
+  assert.ok(filled.messages.some((m) => m.kind === 'resume-templates'))
+})
+
+test('统一调度：模板库、9 项填写优化、我的简历与模板填写指令路由正确', async (t) => {
+  const LOCAL2 = { provider: 'local' }
+  const cases = [
+    ['简历模板库', 'resume.templates'],
+    ['下载简历模板', 'resume.templates'],
+    ['帮我制作一份简历', 'resume.generate'],
+    ['生成简历模板', 'resume.generate'],
+    [FILLED, 'resume.optimize'],
+    ['优化我的简历文字', 'resume.optimize'],
+    ['我的简历', 'resume.history'],
+  ]
+  for (const [message, skillId] of cases) {
+    const route = await routeMessage({ message, aiSettings: LOCAL2, unified: true, context: {} })
+    assert.equal(route.skillId, skillId, message)
+  }
+  assert.deepEqual(resolveAgentSelection('resume', '简历模板库'), { agentId: 'resume', skillId: 'resume.templates' })
+  assert.deepEqual(resolveAgentSelection('resume', '从零制作'), { agentId: 'resume', skillId: 'resume.generate' })
 })
 
 test('原生 Speech 插件：朗读走原生 TTS 事件，识别走原生 ASR 事件', async () => {

@@ -78,17 +78,17 @@ test('resumeAnalyze 无正文或未配置模型时不发送请求，不放行', 
   assert.equal(calls, 0)
 })
 
-test('resumeModify 优先用 task.context.resumeInfo，变更产出 file-change 卡与 contextPatch', async (t) => {
+test('resumeModify 优先用 task.context.resumeInfo，只输出修改后的简历文字与 contextPatch', async (t) => {
   useLocalStorage(t, memoryStorage())
   let calls = 0
   useFetch(t, async () => { calls += 1; return modelResponse(JSON.stringify({ reply: '已把求职意向改为前端工程师', changes: { intent: '前端工程师' } })) })
   const ctx = { message: '把求职意向改为前端工程师', aiSettings: SETTINGS, task: { context: { resumeInfo: { name: '林然', intent: '软件开发' } }, messages: [] } }
   const result = await resumeModify(ctx)
   assert.equal(calls, 1)
+  assert.equal(result.messages.length, 1)
   assert.equal(result.messages[0].kind, 'text')
-  const card = result.messages.find((m) => m.kind === 'file-change')
-  assert.ok(card)
-  assert.deepEqual(card.payload.changedFields, [{ field: 'intent', label: '求职意向' }])
+  assert.match(result.messages[0].text, /已更新：求职意向/)
+  assert.match(result.messages[0].text, /求职意向：前端工程师/)
   assert.equal(result.contextPatch.resumeInfo.intent, '前端工程师')
   assert.equal(result.contextPatch.resumeInfo.name, '林然')
 })

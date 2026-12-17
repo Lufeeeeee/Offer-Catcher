@@ -123,28 +123,23 @@ test('自动意图识别：岗位分析、模拟招聘官、一键求职准备�
   assert.equal(fetch.mock.callCount(), 0)
 })
 
-test('对话式简历修改返回预览卡：包含版本、质量自检和模板偏好', async (t) => {
+test('对话式简历修改只输出修改后的简历文字，并保存版本记录', async (t) => {
   useLocalStorage(t, memoryStorage())
-  useFetch(t, async () => modelResponse(JSON.stringify({ reply: '已润色项目经历并换用蓝色模板', changes: { projectsRaw: INFO.projectsRaw } })))
+  useFetch(t, async () => modelResponse(JSON.stringify({ reply: '已润色项目经历', changes: { projectsRaw: INFO.projectsRaw } })))
   const saved = []
   const ctx = {
-    message: '把我的项目经历写得专业一点，换成蓝色模板，控制在一页',
+    message: '把我的项目经历写得专业一点',
     aiSettings: REMOTE,
     task: { context: { resumeInfo: INFO }, messages: [] },
     saveVersion: (info, meta) => { saved.push({ info, meta }); return { version: 3, id: 'rv-3', previousVersionId: 'rv-2' } },
   }
   const result = await resumeModify(ctx)
+  assert.equal(result.messages.length, 1)
   assert.equal(result.messages[0].kind, 'text')
-  assert.ok(result.messages.some((m) => m.kind === 'file-change'))
-  const preview = result.messages.find((m) => m.kind === 'resume-preview')
-  assert.ok(preview)
-  assert.equal(preview.payload.version, 3)
-  assert.equal(preview.payload.previousVersionId, 'rv-2')
-  assert.ok(preview.payload.notes.some((note) => note.includes('模板')))
-  assert.ok(preview.payload.quality)
+  assert.match(result.messages[0].text, /已润色项目经历/)
+  assert.match(result.messages[0].text, /项目经历：/)
   assert.equal(saved.length, 1)
-  assert.equal(result.preferences.onePage, true)
-  assert.equal(result.preferences.color, '商务蓝')
+  assert.equal(saved[0].meta.changedFields.length, 1)
 })
 
 test('结合面试复盘修改简历：读取最近练习并返回预览卡；无远程时提示配置', async (t) => {
@@ -161,8 +156,9 @@ test('结合面试复盘修改简历：读取最近练习并返回预览卡；�
   assert.equal(localResult.messages[0].status, 'error')
   useFetch(t, async () => modelResponse(JSON.stringify({ reply: '已强化个人贡献和量化结果', changes: { projectsRaw: `${INFO.projectsRaw}\n主导性能优化，接口响应时间降低 40%。` } })))
   const result = await resumeFromInterview({ message: '根据面试结果修改简历', aiSettings: REMOTE, task: { context: { resumeInfo: INFO }, messages: [] } })
-  assert.ok(result.messages.some((m) => m.kind === 'resume-preview'))
+  assert.equal(result.messages.some((m) => m.kind === 'resume-preview'), false)
   assert.ok(result.messages.some((m) => m.agentId === 'coach'))
+  assert.match(result.messages.at(-1).text, /已强化个人贡献和量化结果/)
   assert.ok(result.contextPatch.resumeInfo.projectsRaw.includes('40%'))
 })
 

@@ -5,12 +5,12 @@ import { deleteWorkspaceTask, readWorkspaceTasks, setActiveTaskId, upsertWorkspa
 import { basicReply } from '../lib/agents/basicAdapter.js'
 import { qaReply, qaCode, qaCareer, qaSummarize } from '../lib/agents/qaAdapter.js'
 import { resolveAgentSelection, routeMessage } from '../lib/agents/router.js'
-import { resumeAnalyze, resumeModify, resumeFromInterview, resumeQualityCheck, resumeFormat, resumeIntro, resumeVersionDiff, resumeTemplate, resumeOptimizeContent, resumeTemplates, resumeSelectTemplate, resumeExport, resumeHistory, editableInfo } from '../lib/agents/resumeAdapter.js'
+import { resumeAnalyze, resumeModify, resumeFromInterview, resumeQualityCheck, resumeFormat, resumeIntro, resumeVersionDiff, resumeTemplate, resumeOptimizeContent, resumeTemplates, resumeHistory, editableInfo } from '../lib/agents/resumeAdapter.js'
 import { interviewerDeepFollowUp, interviewerHint, interviewerQuickQuestion, interviewerEvaluate, interviewerPressure, interviewerPlan } from '../lib/agents/interviewerAdapter.js'
 import { coachAdvice, coachReview, coachStar, coachWeakness, coachTrend } from '../lib/agents/coachAdapter.js'
 import { jobMatch, recruiterScreen, prepareApplication, jobParseJd, jobGap, jobGreeting } from '../lib/agents/jobAdapter.js'
 import { readResumeFile } from '../lib/readResumeFile.js'
-import { buildResumeText, isResumeIntakeMessage, RESUME_INTAKE_LIMIT } from '../lib/resumeAgent.js'
+import { buildResumeText } from '../lib/resumeAgent.js'
 import { parseResume } from '../lib/resumeParse.js'
 import { readAgentMemory, rememberPreferences, rememberResumeInfo } from '../lib/agentMemory.js'
 import { checkResumeQuality, qualityNotes } from '../lib/resumeQuality.js'
@@ -22,7 +22,7 @@ import { clearThinkingStage, markThinkingWriting, setThinkingStage } from '../li
 const execute = {
   basicReply, qaReply, qaCode, qaCareer, qaSummarize,
   resumeAnalyze, resumeModify, resumeFromInterview, resumeQualityCheck, resumeFormat, resumeIntro, resumeVersionDiff,
-  resumeTemplate, resumeOptimizeContent, resumeTemplates, resumeSelectTemplate, resumeExport, resumeHistory,
+  resumeTemplate, resumeOptimizeContent, resumeTemplates, resumeHistory,
   interviewerQuickQuestion, interviewerHint, interviewerDeepFollowUp, interviewerEvaluate, interviewerPressure, interviewerPlan,
   coachReview, coachAdvice, coachStar, coachWeakness, coachTrend,
   jobMatch, recruiterScreen, prepareApplication, jobParseJd, jobGap, jobGreeting,
@@ -410,8 +410,7 @@ export default function useWorkspaceTasks(iv) {
         await abortableSleep(MIN_AGENT_MS, controller.signal)
         if (!current()) return
         finishThink()
-        const intakeMessageId = skill.id === 'resume.generate' && message.length <= RESUME_INTAKE_LIMIT && isResumeIntakeMessage(message) ? userId : undefined
-        publish([{ role: 'assistant', kind: 'handoff', agentId, payload: { target: skill.target, agentId, skillId: skill.id, label: skill.label, description: skill.description, args: { ...route.args, ...(skill.initialPhase ? { initialPhase: skill.initialPhase } : {}) }, status: 'pending', ...(intakeMessageId ? { intakeMessageId } : {}) } }])
+        publish([{ role: 'assistant', kind: 'handoff', agentId, payload: { target: skill.target, agentId, skillId: skill.id, label: skill.label, description: skill.description, args: { ...route.args, ...(skill.initialPhase ? { initialPhase: skill.initialPhase } : {}) }, status: 'pending' } }])
       } else {
         if (route.skillId === 'resume.fromInterview') update('coach', getAgent('coach').name, 'running')
         const memory = readAgentMemory()

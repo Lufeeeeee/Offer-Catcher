@@ -1,6 +1,7 @@
 import { chatRemote, isRemoteReady } from '../ai.js'
 import { DIFFICULTIES } from '../engine.js'
 import { isResumeIntakeMessage } from '../resumeAgent.js'
+import { parseResumeFields, countResumeFields } from '../resumeText.js'
 import { recognizeBasicTopic } from './basicAdapter.js'
 import { AGENTS, QA_AGENT, getSkill, registryPromptFragment, resolveExplicitRoute } from './registry.js'
 
@@ -10,13 +11,15 @@ const localSkills = [
   ['interview.full', /(?:开始|继续|进入|来一场|安排一场|模拟一次).{0,14}(?:面试|面试练习)|(?:完整|一场).{0,4}模拟面试|(?:准备|开始)模拟面试|(?:根据|照着|按).{0,10}简历.{0,6}(?:面试|提问|考我)|(?:面试我|考考我)/],
   ['interview.quick', /(?:出|问|来|给|练).{0,4}(?:一|几|1)?道.{0,4}(?:面试题|题(?:[。！!？?\s]|$))|(?:快速提问|出题练习)/],
 ]
-// 简历 Agent 对话内流程：生成模板 → 用户填写 → 优化内容 → 选模板/导出/查看。
-const resumeGenerateIntent = /(?:生成|制作|新建|起草|写一份|做一份|从头写).{0,12}简历|简历.{0,6}(?:生成|制作|从头写)|^(?:从零制作|开始制作|新建简历|制作简历)[。！!？?\s]*$|(?:要|需要|给我|发我|提供|输出).{0,6}简历模板|简历填写模板|(?:怎么|如何)制作简历/
-const resumeOptimizeIntent = /(?:优化|润色|改写|完善|整理).{0,12}(?:简历内容|简历|这段经历|我的经历|项目经历|工作经历|实习经历|教育背景|自我评价|技能)|(?:帮我|请).{0,4}优化(?:一下)?(?:我的)?(?:简历|经历|内容)|(?:优化|润色)这段/
-const resumeTemplatesIntent = /(?:选择|挑选|看看|推荐|查看|有哪些|换个|换一个|换|选择).{0,6}简历模板|简历模板(?:库|推荐|选择|列表)|选.{0,4}模板|换模板|换个模板|模板推荐/
-const resumeSelectTemplateIntent = /(?:用|使用|选择|选|换成|换成模板).{0,6}(?:单页\s*\d+|模板\s*单页\s*\d+)|单页\s*\d+/
-const resumeExportIntent = /导出.{0,10}(?:简历|Word|PDF)|简历.{0,8}(?:导出|转成\s*(?:Word|PDF))|^(?:导出|下载).{0,6}(?:Word|PDF)$|(?:下载|导出)(?:我的)?简历/i
+// 简历 Agent：输出 9 项填写模板 → 用户填写后优化为简历文字；模板库只提供下载，不替用户制作简历。
+const resumeGenerateIntent = /(?:生成|制作|新建|起草|写一份|做一份|从头写).{0,12}简历|简历.{0,6}(?:生成|制作|从头写)|^(?:从零制作|开始制作|新建简历|制作简历|生成简历模板)[。！!？?\s]*$|(?:要|需要|给我|发我|提供|输出).{0,6}简历模板|简历填写模板|(?:怎么|如何)制作简历/
+const resumeOptimizeIntent = /(?:优化|润色|改写|完善|整理).{0,12}(?:简历内容|简历文字|简历|这段经历|我的经历|项目经历|工作经历|实习经历|教育背景|自我评价|技能)|(?:帮我|请).{0,4}优化(?:一下)?(?:我的)?(?:简历|经历|内容)|(?:优化|润色)这段/
+const resumeTemplatesIntent = /(?:简历)?模板库|下载.{0,6}(?:简历)?模板|(?:选择|挑选|看看|推荐|查看|有哪些|换个|换一个|换|选择).{0,6}简历模板|简历模板(?:库|推荐|选择|列表|下载)|选.{0,4}模板|换模板|换个模板|模板推荐/
 const resumeHistoryIntent = /(?:历史简历|以前的简历|简历库|我的简历记录|简历记录|已保存的简历)|^(?:我的简历|查看我的简历|打开我的简历)[。！!？?\s]*$/
+const isResumeFields = (text) => {
+  const value = String(text || '')
+  return isResumeIntakeMessage(value) || countResumeFields(parseResumeFields(value)) >= 3 || (value.length > 30 && /(?:姓名|求职意向|教育背景|专业技能|项目经历)[：:]/.test(value))
+}
 const fromInterviewResume = /(?:根据|结合).{0,12}(?:面试|复盘|练习).{0,12}(?:结果|表现|反馈)?(?:[，,\s]{0,3})?(?:修改|优化|更新|改写|调整|改).{0,4}简历|(?:面试|复盘).{0,10}(?:结果|反馈)?.{0,8}(?:改|优化|更新).{0,4}简历/
 const jobPrepare = /(?:我要|我想|我准备|打算).{0,4}应聘|应聘.{0,24}(?:帮我)?准备|帮我准备.{0,8}(?:应聘|求职)|一键求职准备|求职材料准备/
 const jobScreen = /(?:模拟|扮演|作为).{0,6}(?:招聘官|HR|面试官).{0,6}(?:筛选|视角|看)|招聘官.{0,6}(?:筛选|视角|怎么看)|HR.{0,6}(?:筛选|视角|怎么看)|(?:会不会|能否|能)被筛掉|简历筛选/
@@ -75,13 +78,8 @@ function explicitInterviewArgs(message) {
   return args
 }
 
-function templateIdFrom(message) {
-  const match = String(message || '').match(/单页\s*\d+/)
-  return match ? match[0].replace(/\s+/g, '') : ''
-}
-
 function classifyLocally(message, context) {
-  if (isResumeIntakeMessage(message)) return skillRoute('resume.optimize', '识别到用户填写的简历模板内容')
+  if (isResumeFields(message)) return skillRoute('resume.optimize', '识别到用户填写的简历模板内容')
   const topic = recognizeBasicTopic(message)
   if (topic) return basicRoute(topic)
   if (negation.test(message)) return basicRoute()
@@ -90,12 +88,10 @@ function classifyLocally(message, context) {
   if (jobPrepare.test(message)) return skillRoute('job.prepare', '识别到一键求职准备')
   if (jobScreen.test(message)) return skillRoute('job.screen', '识别到模拟招聘官筛选')
 
-  // 简历 Agent 对话内流程：模板 / 优化填写内容 / 选模板 / 导出 / 历史。
+  // 简历 Agent：模板 / 优化填写内容 / 模板库下载 / 我的简历。
   // 若同时包含面试等其它任务（如「生成简历，再开始模拟面试」），交给基础识别澄清，不擅自选一个执行。
   const resumeIntentHits = [
-    resumeSelectTemplateIntent.test(message) && /(?:模板|单页)/.test(message) && templateIdFrom(message) ? 'resume.selectTemplate' : '',
     resumeTemplatesIntent.test(message) ? 'resume.templates' : '',
-    resumeExportIntent.test(message) ? 'resume.export' : '',
     resumeHistoryIntent.test(message) ? 'resume.history' : '',
     resumeOptimizeIntent.test(message) ? 'resume.optimize' : '',
     resumeGenerateIntent.test(message) ? 'resume.generate' : '',
@@ -103,8 +99,7 @@ function classifyLocally(message, context) {
   if (resumeIntentHits.length) {
     if (resumeIntentHits.length > 1 || (/(?:面试|复盘|岗位)/.test(message) && /(?:再|然后|并且|同时|以及)/.test(message))) return basicRoute()
     const [skillId] = resumeIntentHits
-    if (skillId === 'resume.selectTemplate') return skillRoute(skillId, '识别到指定简历模板', { templateId: templateIdFrom(message) })
-    const reason = { 'resume.templates': '识别到选择简历模板', 'resume.export': '识别到导出简历', 'resume.history': '识别到我的简历', 'resume.optimize': '识别到优化简历内容', 'resume.generate': '识别到生成简历模板' }[skillId]
+    const reason = { 'resume.templates': '识别到简历模板库下载', 'resume.history': '识别到我的简历', 'resume.optimize': '识别到优化简历文字', 'resume.generate': '识别到简历填写模板' }[skillId]
     return skillRoute(skillId, reason)
   }
 
@@ -160,7 +155,7 @@ function classifyLocally(message, context) {
 function supplementalSkills(message) {
   // 远程猜测只能建议用户确认的入口，不能触发读取材料、改写简历或读取练习记录。
   if (message.length > 200 || /[\r\n]/.test(message)) return []
-  if (/简历/.test(message) && !/面试/.test(message)) return ['resume.generate', 'resume.optimize', 'resume.templates', 'resume.export', 'resume.history']
+  if (/简历/.test(message) && !/面试/.test(message)) return ['resume.generate', 'resume.optimize', 'resume.templates', 'resume.history']
   if (/面试/.test(message) && !/简历|复盘|报告|回答|建议|提示|问答|追问|点评|怎么|如何/.test(message)) return ['interview.full']
   return []
 }
@@ -195,10 +190,8 @@ export function resolveAgentSelection(agentId, message = '', context = {}) {
   if (agentId === 'qa') return pick('qa.chat')
   if (agentId === 'resume') {
     if (fromInterviewResume.test(text)) return pick('resume.fromInterview')
-    if (isResumeIntakeMessage(text)) return pick('resume.optimize')
-    if (resumeSelectTemplateIntent.test(text) && /(?:模板|单页)/.test(text) && templateIdFrom(text)) return pick('resume.selectTemplate')
+    if (isResumeFields(text)) return pick('resume.optimize')
     if (resumeTemplatesIntent.test(text)) return pick('resume.templates')
-    if (resumeExportIntent.test(text)) return pick('resume.export')
     if (resumeHistoryIntent.test(text)) return pick('resume.history')
     if (resumeOptimizeIntent.test(text)) return pick('resume.optimize')
     if (resumeQualityIntent.test(text)) return pick('resume.quality')

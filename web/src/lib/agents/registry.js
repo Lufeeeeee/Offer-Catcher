@@ -8,21 +8,19 @@ export const HANDOFF_TARGETS = [
 export const AGENTS = [
   {
     id: 'resume', name: '简历Agent', icon: 'FileText', accent: 'accent',
-    description: '输出简历填写模板、挑选模板版式，并优化你填写的简历内容（经历、教育、技能等）',
+    description: '提供可下载的简历模板库，并把你填写的 9 项信息优化为更专业的简历文字',
     skills: [
-      { id: 'resume.generate', label: '生成简历模板并优化内容', mode: 'inline', exec: 'resumeTemplate', description: '输出简历填写模板；你填写真实经历后，调用优化技能输出优化后的简历内容' },
-      { id: 'resume.optimize', label: '优化填写的简历内容', mode: 'inline', exec: 'resumeOptimizeContent', description: '解析你填写的模板文字，调用简历优化技能输出优化后的经历、教育、技能等内容' },
-      { id: 'resume.templates', label: '选择简历模板', mode: 'inline', exec: 'resumeTemplates', description: '从模板库挑选版式，预览与导出使用所选模板' },
-      { id: 'resume.selectTemplate', label: '使用指定模板', mode: 'inline', exec: 'resumeSelectTemplate', description: '选择并应用指定的简历模板版式' },
-      { id: 'resume.analyze', label: '分析当前简历', mode: 'inline', exec: 'resumeAnalyze', description: '只读审阅当前简历，指出阻碍面试的问题及改进建议' },
-      { id: 'resume.modify', label: 'AI 修改简历', mode: 'inline', exec: 'resumeModify', description: '对话式修改简历内容、控制一页并返回预览卡' },
-      { id: 'resume.quality', label: '简历质量体检', mode: 'inline', exec: 'resumeQualityCheck', description: '本地检查简历完整性、量化结果、单页排版与岗位关键词，给出评分与改进项' },
-      { id: 'resume.format', label: '一键排版整理', mode: 'inline', exec: 'resumeFormat', description: '规范教育背景、技能分隔与经历分段，生成可直接使用的排版预览' },
-      { id: 'resume.intro', label: '生成面试自我介绍', mode: 'inline', exec: 'resumeIntro', description: '根据当前简历生成 1 分钟自我介绍与面试开场要点' },
-      { id: 'resume.diff', label: '版本差异对比', mode: 'inline', exec: 'resumeVersionDiff', description: '对比当前会话最近两个简历版本，列出字段改动前后内容' },
-      { id: 'resume.fromInterview', label: '根据面试结果修改简历', mode: 'inline', exec: 'resumeFromInterview', description: '结合复盘薄弱项自动优化简历并返回新版本' },
-      { id: 'resume.export', label: '导出 Word/PDF', mode: 'inline', exec: 'resumeExport', description: '输出当前简历优化内容与下载卡片，可下载 Word 或 PDF' },
-      { id: 'resume.history', label: '我的简历', mode: 'inline', exec: 'resumeHistory', description: '查看本机已保存的简历记录' },
+      { id: 'resume.generate', label: '简历填写模板', mode: 'inline', exec: 'resumeTemplate', description: '输出 9 项简历填写模板（姓名、年龄、求职意向、教育背景、专业技能、项目经历、工作或实习经历、自我评价、联系方式），你填写后直接优化' },
+      { id: 'resume.optimize', label: '优化我的简历文字', mode: 'inline', exec: 'resumeOptimizeContent', description: '把你填写的 9 项信息优化为更专业的简历文字并输出，可复制到已下载的模板中' },
+      { id: 'resume.templates', label: '简历模板库下载', mode: 'inline', exec: 'resumeTemplates', description: '浏览并下载 157 款简历模板（Word），包含整包下载与单个模板下载' },
+      { id: 'resume.analyze', label: '分析当前简历', mode: 'inline', exec: 'resumeAnalyze', description: '只读审阅当前简历文字，指出阻碍面试的问题及改进建议' },
+      { id: 'resume.modify', label: 'AI 修改简历文字', mode: 'inline', exec: 'resumeModify', description: '对话式修改你当前的简历文字内容' },
+      { id: 'resume.quality', label: '简历质量体检', mode: 'inline', exec: 'resumeQualityCheck', description: '本地检查简历完整性、量化结果与岗位关键词，给出评分与改进项' },
+      { id: 'resume.format', label: '一键排版整理', mode: 'inline', exec: 'resumeFormat', description: '规范教育背景、技能分隔与经历分段，输出整理后的简历文字' },
+      { id: 'resume.intro', label: '生成面试自我介绍', mode: 'inline', exec: 'resumeIntro', description: '根据当前简历内容生成 1 分钟自我介绍与面试开场要点' },
+      { id: 'resume.diff', label: '版本差异对比', mode: 'inline', exec: 'resumeVersionDiff', description: '对比当前会话最近两个简历文字版本，列出字段改动前后内容' },
+      { id: 'resume.fromInterview', label: '根据面试结果优化简历', mode: 'inline', exec: 'resumeFromInterview', description: '结合复盘薄弱项优化当前简历文字并输出' },
+      { id: 'resume.history', label: '我的简历', mode: 'inline', exec: 'resumeHistory', description: '查看当前会话已优化的简历文字与本机历史' },
     ],
   },
   {
@@ -104,15 +102,12 @@ export function getSkill(agentId, skillId) {
 
 // 手选技能不经过模型。题卡 id 只认顶层的显式选择，不接收外部的 args、mode 或转交目标。
 export function resolveExplicitRoute(selection) {
-  const { agentId, skillId, questionId, templateId } = selection || {}
+  const { agentId, skillId, questionId } = selection || {}
   const skill = getSkill(agentId, skillId)
   if (!skill) return null
   const acceptsQuestion = skill.id === 'interview.quick' || skill.id === 'interview.hint'
-  const acceptsTemplate = skill.id === 'resume.selectTemplate'
-  const args = {
-    ...(acceptsQuestion && typeof questionId === 'string' && questionId.trim() ? { questionId: questionId.trim() } : {}),
-    ...(acceptsTemplate && typeof templateId === 'string' && templateId.trim() ? { templateId: templateId.trim().slice(0, 80) } : {}),
-  }
+  const args = acceptsQuestion && typeof questionId === 'string' && questionId.trim()
+    ? { questionId: questionId.trim() } : {}
   return { ok: true, agentId, skillId: skill.id, mode: skill.mode, reason: '手动指定技能', skill, args }
 }
 

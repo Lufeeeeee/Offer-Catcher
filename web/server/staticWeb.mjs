@@ -24,6 +24,8 @@ const TYPES = new Map(Object.entries({
   '.pdf': 'application/pdf',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   '.apk': 'application/vnd.android.package-archive',
+  '.zip': 'application/zip',
+  '.doc': 'application/msword',
 }))
 
 function staticAsset(url) {

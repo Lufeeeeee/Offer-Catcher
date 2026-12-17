@@ -13,6 +13,8 @@ import { optimizeResume, organizeResumeIntake } from '../resumeOptimize.js'
 import { parseResume } from '../resumeParse.js'
 import { diffResumeInfo, listResumeVersions } from '../resumeVersions.js'
 import { RESUME_INTAKE_TEMPLATE, formatResumeIntake, isResumeIntakeMessage, parseResumeIntake, RESUME_INTAKE_LIMIT } from '../resumeAgent.js'
+import { parseResumeFields, countResumeFields, optimizeResumeText, formatResumeFields, RESUME_FIELDS_TEMPLATE, numbersIn } from '../resumeText.js'
+import { TEMPLATE_LIBRARY_ZIP, TEMPLATE_LIBRARY_ZIP_NAME, templateDownloadUrl, templateFileName } from '../templateCatalog.js'
 import { basicReply } from './basicAdapter.js'
 
 const EDITABLE_FIELDS = ['name', 'intent', 'education', 'skills', 'projectsRaw', 'workRaw', 'selfEval', 'contactRaw']
@@ -60,11 +62,11 @@ function buildEditHistory(task, message) {
   return prior.slice(-12).map((m) => ({ role: m.role, content: m.text }))
 }
 
-// 简历 Agent 不再打开独立页面：没有简历时直接输出填写模板文字，引导用户填写后发送优化。
-const templateMessage = (text = '请填写下面的简历模板，把真实信息发给我，我会调用优化技能输出优化后的简历内容。') => ({
-  role: 'assistant', kind: 'text', agentId: 'resume', text: `${text}\n\n${RESUME_INTAKE_TEMPLATE}`,
+// 简历 Agent 不制作简历：只输出 9 项填写模板，用户填写后优化成更专业的简历文字。
+const templateMessage = (text = '请填写下面的简历模板，把真实信息发给我，我会调用优化技能输出优化后的简历文字。') => ({
+  role: 'assistant', kind: 'text', agentId: 'resume', text: `${text}\n\n${RESUME_FIELDS_TEMPLATE}`,
 })
-const templateReply = (text = '还没有可用的简历内容。请先填写下面的简历模板，把真实信息发给我，我会调用优化技能输出优化后的简历内容。') => ({
+const templateReply = (text = '还没有可用的简历内容。请先填写下面的简历模板，把真实信息发给我，我会优化成更专业的简历文字。') => ({
   messages: [templateMessage(text)],
 })
 
@@ -165,11 +167,9 @@ export async function resumeModify(ctx) {
   const info = await resolveFullInfo(ctx)
   if (!info) {
     return { messages: [
-      templateMessage('还没有可修改的简历。请先填写下面的简历模板并发给我，我会优化内容后帮你继续修改。'),
+      templateMessage('还没有可修改的简历。请先填写下面的 9 项简历模板并发给我，我会优化成更专业的简历文字。'),
     ] }
   }
-  const memory = ctx.memory || readAgentMemory()
-  const template = await resolveTemplate(ctx, ctx.message, memory)
   const result = await agentChat(
     info,
     ctx.message,
@@ -177,29 +177,15 @@ export async function resumeModify(ctx) {
     ctx.aiSettings,
   )
   const merged = editableInfo(result.info)
-  const messages = [{ role: 'assistant', kind: 'text', agentId: 'resume', text: result.reply }]
   const changedFields = result.changedFields || []
-  let contextPatch
+  const lines = [result.reply]
   if (changedFields.length) {
-    messages.push({ role: 'assistant', kind: 'file-change', agentId: 'resume', payload: {
-      changedFields: changedFields.map((field) => ({ field, label: FIELD_LABELS[field] || field })),
-      reply: result.reply, info: merged,
-    } })
-    contextPatch = { resumeInfo: merged, templateId: template.templateId }
+    lines.push('', `已更新：${changedFields.map((field) => FIELD_LABELS[field] || field).join('、')}`, '', formatResumeFields(merged))
   }
-  const versionInfo = ctx.saveVersion?.(merged, {
-    templateId: template.templateId,
-    changedFields,
-    note: '对话修改',
-  }) || { version: 1 }
-  const preview = buildPreview(merged, { template, changedFields, versionInfo, ctx })
-  messages.push({ role: 'assistant', kind: 'resume-preview', agentId: 'resume', payload: preview })
-  if (changedFields.length) contextPatch = { ...contextPatch, templateId: template.templateId }
-  else if (template.templateId) contextPatch = { templateId: template.templateId }
+  ctx.saveVersion?.(merged, { changedFields, note: '对话修改' })
   return {
-    messages,
-    contextPatch,
-    preferences: { templateId: template.templateId, color: template.color, onePage: template.onePage },
+    messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: lines.join('\n') }],
+    contextPatch: { resumeInfo: merged },
   }
 }
 
@@ -208,14 +194,14 @@ export async function resumeFromInterview(ctx) {
   const entry = ctx.args?.entryId ? entries.find((item) => item.id === ctx.args.entryId) : entries[0]
   if (!entry) {
     return { messages: [
-      { role: 'assistant', kind: 'text', agentId: 'resume', text: '本机还没有可用的面试复盘记录。先完成一场模拟面试，我再根据复盘结果帮你改简历。' },
-      { role: 'assistant', kind: 'handoff', agentId: 'interviewer', payload: { target: 'classic-configure', agentId: 'interviewer', skillId: 'interview.full', label: '开始模拟面试', description: '完成一次面试后即可自动优化简历', status: 'pending' } },
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: '本机还没有可用的面试复盘记录。先完成一场模拟面试，我再根据复盘结果帮你优化简历文字。' },
+      { role: 'assistant', kind: 'handoff', agentId: 'interviewer', payload: { target: 'classic-configure', agentId: 'interviewer', skillId: 'interview.full', label: '开始模拟面试', description: '完成一次面试后即可根据复盘优化简历文字', status: 'pending' } },
     ] }
   }
   const info = await resolveFullInfo(ctx)
   if (!info) {
     return { messages: [
-      templateMessage('还没有可修改的简历。请先填写下面的简历模板并发给我，我再结合复盘反馈优化内容。'),
+      templateMessage('还没有可优化的简历。请先填写下面的 9 项简历模板并发给我，我再结合复盘反馈优化文字。'),
     ] }
   }
   const report = reportForHistoryEntry(entry)
@@ -226,11 +212,10 @@ export async function resumeFromInterview(ctx) {
   if (!isRemoteReady(ctx.aiSettings)) {
     return { messages: [
       { role: 'assistant', kind: 'text', agentId: 'resume', status: 'error', payload: { reason: 'not-configured' },
-        text: `已读取最近一次复盘${feedback.length ? `：\n${feedback.map((item, i) => `${i + 1}. ${item}`).join('\n')}` : '。'}\n自动改写简历需要远程模型，配置后可以重试这条请求。` },
+        text: `已读取最近一次复盘${feedback.length ? `：\n${feedback.map((item, i) => `${i + 1}. ${item}`).join('\n')}` : '。'}\n自动改写简历文字需要远程模型，配置后可以重试这条请求。` },
     ] }
   }
   const memory = ctx.memory || readAgentMemory()
-  const template = await resolveTemplate(ctx, ctx.message, memory)
   const memoryPrompt = buildMemoryPrompt(memory)
   const instruction = `结合以下面试复盘反馈优化简历，只做措辞与重点调整，禁止编造经历、技能、公司、学校或数字。重点改进：\n${feedback.map((item, i) => `${i + 1}. ${item}`).join('\n') || '表达更聚焦岗位要求'}${memoryPrompt ? `\n\n${memoryPrompt}` : ''}`.slice(0, 900)
   let result
@@ -241,28 +226,13 @@ export async function resumeFromInterview(ctx) {
   }
   const merged = editableInfo(result.info)
   const changedFields = result.changedFields || []
-  const messages = [
-    { role: 'assistant', kind: 'text', agentId: 'coach', text: `已从最近一次复盘提取 ${feedback.length || 1} 条改进点，交给简历 Agent 优化。` },
-    { role: 'assistant', kind: 'text', agentId: 'resume', text: result.reply },
-  ]
-  if (changedFields.length) {
-    messages.push({ role: 'assistant', kind: 'file-change', agentId: 'resume', payload: {
-      changedFields: changedFields.map((field) => ({ field, label: FIELD_LABELS[field] || field })),
-      reply: result.reply, info: merged,
-    } })
-  }
-  const versionInfo = ctx.saveVersion?.(merged, {
-    templateId: template.templateId,
-    changedFields,
-    note: '根据面试复盘优化',
-  }) || { version: 1 }
-  messages.push({ role: 'assistant', kind: 'resume-preview', agentId: 'resume', payload: buildPreview(merged, {
-    template, changedFields, note: '根据面试复盘优化', versionInfo, ctx,
-  }) })
+  ctx.saveVersion?.(merged, { changedFields, note: '根据面试复盘优化' })
   return {
-    messages,
-    contextPatch: changedFields.length ? { resumeInfo: merged, templateId: template.templateId } : { templateId: template.templateId },
-    preferences: { templateId: template.templateId, color: template.color, onePage: template.onePage },
+    messages: [
+      { role: 'assistant', kind: 'text', agentId: 'coach', text: `已从最近一次复盘提取 ${feedback.length || 1} 条改进点，交给简历 Agent 优化。` },
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: `${result.reply}\n\n${formatResumeFields(merged)}` },
+    ],
+    contextPatch: changedFields.length ? { resumeInfo: merged } : undefined,
   }
 }
 
@@ -295,41 +265,23 @@ export async function resumeQualityCheck(ctx) {
   return { messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: lines.join('\n') }] }
 }
 
-// 一键排版整理：规范教育背景、技能分隔与经历分段，并保存新版本预览。
+// 一键排版整理：规范教育背景、技能分隔与经历分段，输出整理后的简历文字。
 export async function resumeFormat(ctx) {
   const info = await resolveFullInfo(ctx)
   if (!info) {
     return { messages: [
-      templateMessage('还没有可整理的简历。请先填写下面的简历模板并发给我，我会先优化内容再整理排版。'),
+      templateMessage('还没有可整理的简历。请先填写下面的 9 项简历模板并发给我，我会先优化内容再整理排版。'),
     ] }
   }
-  const memory = ctx.memory || readAgentMemory()
   const organized = editableInfo(organizeResumeIntake(info))
   const changedFields = EDITABLE_FIELDS.filter((field) => (info[field] || '') !== (organized[field] || ''))
-  const template = await resolveTemplate(ctx, ctx.message, memory)
-  const versionInfo = ctx.saveVersion?.(organized, {
-    templateId: template.templateId,
-    changedFields,
-    note: '一键排版整理',
-  }) || { version: 1 }
-  const preview = buildPreview(organized, { template, changedFields, versionInfo, ctx })
-  const messages = [{
-    role: 'assistant', kind: 'text', agentId: 'resume',
-    text: changedFields.length
-      ? `已按简历规范整理：${changedFields.map((field) => FIELD_LABELS[field] || field).join('、')}。`
-      : '简历格式已经比较规范，已重新生成排版预览。',
-  }]
-  if (changedFields.length) {
-    messages.push({ role: 'assistant', kind: 'file-change', agentId: 'resume', payload: {
-      changedFields: changedFields.map((field) => ({ field, label: FIELD_LABELS[field] || field })),
-      reply: '一键排版整理', info: organized,
-    } })
-  }
-  messages.push({ role: 'assistant', kind: 'resume-preview', agentId: 'resume', payload: preview })
+  ctx.saveVersion?.(organized, { changedFields, note: '一键排版整理' })
+  const head = changedFields.length
+    ? `已按简历规范整理：${changedFields.map((field) => FIELD_LABELS[field] || field).join('、')}。`
+    : '简历格式已经比较规范，整理后的文字如下：'
   return {
-    messages,
-    contextPatch: changedFields.length ? { resumeInfo: organized, templateId: template.templateId } : { templateId: template.templateId },
-    preferences: { templateId: template.templateId, color: template.color, onePage: template.onePage },
+    messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: `${head}\n\n${formatResumeFields(organized)}` }],
+    contextPatch: changedFields.length ? { resumeInfo: organized } : undefined,
   }
 }
 
@@ -388,199 +340,150 @@ export async function resumeVersionDiff(ctx) {
 }
 
 
-// 推荐模板列表：按颜色家族与密度挑选代表模板，供用户在对话内直接挑选。
-async function recommendedTemplates(ctx, memory) {
+// 模板库：返回推荐展示的模板与下载地址（Word 单模板 + 整包 ZIP）。AI 不再用模板生成简历。
+async function templateLibrary() {
   let templates = []
   try { templates = await listTemplates() } catch { templates = [] }
-  const selectedId = ctx.task?.context?.templateId || memory?.preferences?.templateId || null
   const seen = new Set()
   const picked = []
   const add = (item) => {
     if (!item || seen.has(item.id) || picked.length >= 12) return
     seen.add(item.id)
-    picked.push({ id: item.id, name: item.name, colorFamily: item.colorFamily, density: item.density, hasPhotoSlot: item.hasPhotoSlot, color: item.color })
+    picked.push({
+      id: item.id,
+      name: item.name,
+      colorFamily: item.colorFamily,
+      density: item.density,
+      hasPhotoSlot: item.hasPhotoSlot,
+      color: item.color,
+      downloadUrl: item.downloadUrl || templateDownloadUrl(item.id),
+      fileName: item.fileName || templateFileName(item.id),
+    })
   }
-  add(templates.find((item) => item.id === selectedId))
   for (const item of templates) {
     if (!picked.some((p) => p.colorFamily === item.colorFamily)) add(item)
   }
   for (const item of templates) add(item)
-  return { templates: picked, selectedId, total: templates.length }
+  return {
+    mode: 'download',
+    templates: picked,
+    total: templates.length,
+    zipUrl: TEMPLATE_LIBRARY_ZIP,
+    zipName: TEMPLATE_LIBRARY_ZIP_NAME,
+  }
 }
 
-// 简历模板与内容优化：输出填写模板，并附上可挑选的版式卡片；用户填写后发送即进入内容优化。
+// 简历填写模板：输出 9 项模板文字 + 模板库下载卡片；如果用户已填写模板内容则直接进入优化。
 export async function resumeTemplate(ctx) {
   const message = String(ctx.message || '').trim()
-  if (isResumeIntakeMessage(message) || (message.length > 30 && /(?:姓名|求职意向|教育背景|专业技能|项目经历)[：:]/.test(message))) {
+  if (isResumeIntakeMessage(message) || countResumeFields(parseResumeFields(message)) >= 3) {
     return resumeOptimizeContent(ctx)
   }
-  const memory = ctx.memory || readAgentMemory()
-  const picker = await recommendedTemplates(ctx, memory)
-  const intro = `请复制下面的简历模板，把真实信息填写后直接发给我；我会调用简历优化技能，为你输出优化后的教育背景、技能、项目/工作经历等内容。\n\n${RESUME_INTAKE_TEMPLATE}\n\n你也可以在下方挑选喜欢的简历模板版式，再填写内容。`
+  const library = await templateLibrary()
+  const intro = `请复制下面的 9 项简历模板，把真实信息填写后直接发给我；我会调用优化技能，把你填写的内容润色成更专业的简历文字（经历、教育背景、技能、自我评价等），你再复制到下载好的模板里使用。\n\n${RESUME_FIELDS_TEMPLATE}`
   return {
     messages: [
       { role: 'assistant', kind: 'text', agentId: 'resume', text: intro },
-      { role: 'assistant', kind: 'resume-templates', agentId: 'resume', payload: picker },
+      ...(library.templates.length ? [{ role: 'assistant', kind: 'resume-templates', agentId: 'resume', payload: library }] : []),
     ],
   }
 }
 
-// 优化用户填写的简历内容：解析模板文字 → 本地优化 → 远程润色（可选）→ 输出优化后的内容与预览卡。
+// 优化用户填写的简历内容：解析 9 项信息 → 本地优化 → 可选远程润色（校验不新增数字）→ 只输出优化后的文字。
 export async function resumeOptimizeContent(ctx) {
   const message = String(ctx.message || '').trim()
   if (!message) return templateReply()
-  let info = null
-  const parsed = parseResumeIntake(message, { requireIntent: false })
-  if (!parsed.error) info = editableInfo(parsed.info)
-  if (!hasContent(info)) {
+  let info = parseResumeFields(message)
+  if (countResumeFields(info) < 2) {
     // 也支持用户直接粘贴整段简历文字：先解析再整理。
     try {
       const summary = parseResume(message)
       const prefill = editableInfo(prefillConfirmedResume(summary))
-      if (hasContent(prefill)) info = prefill
+      if (hasContent(prefill)) info = { ...prefill, ...info }
     } catch { /* 解析失败时提示模板 */ }
   }
-  if (!hasContent(info)) {
-    return templateReply('没有识别到可优化的简历内容。请按下面的模板填写真实信息后再发送。')
+  if (countResumeFields(info) < 2 && !hasContent(info)) {
+    return templateReply('没有识别到可优化的简历内容。请按下面的 9 项模板填写真实信息后再发送。')
   }
-  const original = { ...info }
-  const base = { ...info }
-  delete base.sourceFaithful
-  const localOptimized = editableInfo(optimizeResume({ ...base, sourceFaithful: false }))
-  let optimized = localOptimized
-  let remoteReplyText = ''
+  const originalText = formatResumeFields(info)
+  let optimized = optimizeResumeText(info)
+  let optimizedText = formatResumeFields(optimized)
+  let remoteNote = ''
   if (isRemoteReady(ctx.aiSettings)) {
     try {
-      const result = await agentChat(
-        localOptimized,
-        '请优化这份简历的表达：让经历描述更专业、突出个人行动与可核实的结果，规范技能与教育背景表述；禁止编造任何经历、公司、学校或数字。',
-        [],
-        ctx.aiSettings,
-      )
-      if (result?.info && (result.changedFields || []).length) optimized = editableInfo({ ...localOptimized, ...result.info })
-      if (typeof result?.reply === 'string' && result.reply.trim()) remoteReplyText = result.reply.trim()
-    } catch { /* 远程优化失败时保留本地优化结果 */ }
+      const prompt = [
+        '你是专业的简历文字优化助手。请润色用户填写的 9 项简历内容，让经历描述更专业、突出个人行动与可核实的结果，规范教育背景、技能与自我评价表述。',
+        '严格要求：只能润色表达与结构，禁止编造任何经历、公司、学校、技能或数字；用户原文中出现的数字必须原样保留，不得新增数字。',
+        '保持「姓名：」「年龄：」「求职意向：」「教育背景：」「专业技能：」「项目经历：」「工作或实习经历：」「自我评价：」「联系方式：」这 9 个标签格式，只输出优化后的简历文字，不要额外解释。',
+        '',
+        optimizedText,
+      ].join('\n')
+      const polished = await chatRemote(ctx.aiSettings, [
+        { role: 'system', content: '你只润色简历文字，不编造事实，不新增数字。只输出润色后的简历文字。' },
+        { role: 'user', content: prompt },
+      ], { temperature: 0.3, timeout: 20000, signal: ctx.signal })
+      const cleaned = String(polished || '').trim()
+      const parsed = parseResumeFields(cleaned)
+      const allowed = new Set(numbersIn(originalText))
+      const newNumbers = numbersIn(cleaned).filter((n) => !allowed.has(n))
+      if (cleaned && countResumeFields(parsed) >= 3 && newNumbers.length === 0) {
+        optimized = optimizeResumeText({ ...optimized, ...parsed })
+        optimizedText = cleaned.slice(0, 6000)
+        remoteNote = '已由 AI 模型润色表达，未新增任何数字或经历。'
+      }
+    } catch { /* 远程润色失败时保留本地优化结果 */ }
   }
-  const memory = ctx.memory || readAgentMemory()
-  const template = await resolveTemplate(ctx, message, memory)
-  const changedFields = EDITABLE_FIELDS.filter((field) => (original[field] || '') !== (optimized[field] || ''))
-  const versionInfo = ctx.saveVersion?.(optimized, {
-    templateId: template.templateId,
-    changedFields,
-    note: '模板内容优化',
-  }) || { version: 1 }
-  const preview = buildPreview(optimized, { template, changedFields, versionInfo, ctx })
-  const contentText = formatResumeIntake(optimized)
   const lines = [
-    '已优化你的简历内容（可直接复制使用）：',
+    '已优化你的简历文字（可直接复制到下载好的模板中）：',
     '',
-    contentText,
+    optimizedText,
   ]
-  if (remoteReplyText) lines.push('', `优化说明：${remoteReplyText}`)
-  if (preview.notes?.length) lines.push('', `优化提示：${preview.notes.join('；')}`)
-  const messages = [
-    { role: 'assistant', kind: 'text', agentId: 'resume', text: lines.join('\n') },
-  ]
-  if (changedFields.length) {
-    messages.push({ role: 'assistant', kind: 'file-change', agentId: 'resume', payload: {
-      changedFields: changedFields.map((field) => ({ field, label: FIELD_LABELS[field] || field })),
-      reply: remoteReplyText || '已按简历规范优化内容', info: optimized,
-    } })
-  }
-  messages.push({ role: 'assistant', kind: 'resume-preview', agentId: 'resume', payload: preview })
+  if (remoteNote) lines.push('', `优化说明：${remoteNote}`)
   return {
-    messages,
-    contextPatch: { resumeInfo: optimized, templateId: template.templateId, ...(optimized.intent ? { role: optimized.intent } : {}) },
-    preferences: { templateId: template.templateId, color: template.color, onePage: template.onePage },
+    messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: lines.join('\n') }],
+    contextPatch: { resumeInfo: optimized, ...(optimized.intent ? { role: optimized.intent } : {}) },
   }
 }
 
-// 列出简历模板供用户挑选。
+// 简历模板库：展示可下载模板与整包下载入口（AI 只提供模板下载，不替用户制作简历）。
 export async function resumeTemplates(ctx) {
-  const memory = ctx.memory || readAgentMemory()
-  const picker = await recommendedTemplates(ctx, memory)
-  const text = picker.templates.length
-    ? `从下方挑选一款简历模板版式（共 ${picker.total} 款，展示 ${picker.templates.length} 款推荐）。选好后填写简历模板内容发给我，我会用所选版式输出优化后的简历。`
-    : '模板库暂时不可用，你仍然可以直接填写简历模板内容发给我优化。'
+  const library = await templateLibrary()
+  const text = library.templates.length
+    ? `简历模板库共 ${library.total} 款 Word 模板，可整包下载（${library.zipName}），也可单独下载喜欢的版式。下载后填写自己的信息，再把 9 项内容发给我优化成更专业的简历文字。`
+    : '模板库暂时不可用，你仍然可以直接填写 9 项简历模板内容发给我优化。'
   return {
     messages: [
       { role: 'assistant', kind: 'text', agentId: 'resume', text },
-      ...(picker.templates.length ? [{ role: 'assistant', kind: 'resume-templates', agentId: 'resume', payload: picker }] : []),
+      ...(library.templates.length ? [{ role: 'assistant', kind: 'resume-templates', agentId: 'resume', payload: library }] : []),
     ],
   }
 }
 
-// 应用指定简历模板版式；如已有简历内容则重新生成预览卡。
-export async function resumeSelectTemplate(ctx) {
-  const memory = ctx.memory || readAgentMemory()
-  let templates = []
-  try { templates = await listTemplates() } catch { templates = [] }
-  const wanted = String(ctx.args?.templateId || '').trim()
-  const message = String(ctx.message || '').trim()
-  let picked = wanted ? templates.find((item) => item.id === wanted) : null
-  if (!picked && message) {
-    const byId = message.match(/单页\s*\d+/)
-    if (byId) picked = templates.find((item) => item.id === byId[0].replace(/\s+/g, ''))
-    if (!picked) picked = templates.find((item) => message.includes(item.id) || message.includes(item.name))
-  }
-  if (!picked) {
-    return {
-      messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: wanted ? `没有找到模板「${wanted}」。请发送「选择简历模板」查看可选版式。` : '请告诉我你想使用的模板名称或编号，例如「单页44」；也可以发送「选择简历模板」查看推荐版式。' }],
+// 我的简历：展示当前会话已优化的简历文字，并附模板库下载入口。
+export async function resumeHistory(ctx) {
+  const info = await resolveFullInfo(ctx)
+  const library = await templateLibrary()
+  const messages = []
+  if (hasContent(info)) {
+    messages.push({ role: 'assistant', kind: 'text', agentId: 'resume', text: `当前会话的简历文字如下：\n\n${formatResumeFields(info)}` })
+  } else {
+    let list = []
+    try { list = await listResumes() } catch { list = [] }
+    if (list.length) {
+      const lines = [`本机已保存 ${list.length} 份简历记录：`, '']
+      list.slice(0, 8).forEach((item, index) => {
+        const date = item.createdAt ? new Date(item.createdAt) : null
+        const when = date && Number.isFinite(date.valueOf()) ? `${date.getMonth() + 1}月${date.getDate()}日` : ''
+        lines.push(`${index + 1}. ${item.name || '未命名'}${item.intent ? ` · ${item.intent}` : ''}${item.templateId ? ` · 模板 ${item.templateId}` : ''}${when ? ` · ${when}` : ''}`)
+      })
+      lines.push('', '把想优化的简历内容发给我，我会输出优化后的简历文字。')
+      messages.push({ role: 'assistant', kind: 'text', agentId: 'resume', text: lines.join('\n') })
+    } else {
+      messages.push(templateMessage('还没有已优化的简历文字。请填写下面的 9 项简历模板发给我优化，或先从模板库下载喜欢的模板。'))
     }
   }
-  const info = await resolveFullInfo(ctx)
-  const template = {
-    templateId: picked.id,
-    templateName: picked.name || picked.id,
-    density: picked.density || null,
-    color: picked.colorFamily || null,
-    onePage: memory?.preferences?.onePage === true,
-    onePageRequested: false,
-    changedTemplate: true,
-  }
-  const messages = [{ role: 'assistant', kind: 'text', agentId: 'resume', text: `已选择模板：${picked.name || picked.id}（${picked.colorFamily || ''}${picked.density ? ` · ${picked.density}` : ''}）。` }]
-  let contextPatch = { templateId: picked.id }
-  if (info) {
-    const versionInfo = ctx.saveVersion?.(info, { templateId: picked.id, changedFields: [], note: `切换模板：${picked.name || picked.id}` }) || { version: 1 }
-    messages.push({ role: 'assistant', kind: 'resume-preview', agentId: 'resume', payload: buildPreview(info, { template, changedFields: [], versionInfo, ctx }) })
-  } else {
-    messages.push({ role: 'assistant', kind: 'text', agentId: 'resume', text: '接下来请填写简历模板内容发给我，我会按所选模板输出优化后的简历。' })
-  }
-  contextPatch = { ...contextPatch }
-  return { messages, contextPatch, preferences: { templateId: picked.id, color: picked.colorFamily || null, onePage: memory?.preferences?.onePage === true } }
-}
-
-// 导出当前简历内容：输出可复制内容与下载卡片（Word / PDF）。
-export async function resumeExport(ctx) {
-  const info = await resolveFullInfo(ctx)
-  if (!info) return templateReply('还没有可导出的简历内容。请先填写简历模板并发给我优化。')
-  const memory = ctx.memory || readAgentMemory()
-  const template = await resolveTemplate(ctx, ctx.message, memory)
-  const versionInfo = ctx.saveVersion?.(info, { templateId: template.templateId, changedFields: [], note: '导出前保存' }) || { version: 1 }
-  const preview = buildPreview(info, { template, changedFields: [], versionInfo, ctx })
-  return {
-    messages: [
-      { role: 'assistant', kind: 'text', agentId: 'resume', text: `当前简历内容如下，可在下方卡片下载 Word 或 PDF：\n\n${formatResumeIntake(info)}` },
-      { role: 'assistant', kind: 'resume-preview', agentId: 'resume', payload: preview },
-    ],
-    contextPatch: { templateId: template.templateId },
-    preferences: { templateId: template.templateId, color: template.color, onePage: template.onePage },
-  }
-}
-
-// 查看本机已保存的简历记录。
-export async function resumeHistory(ctx) {
-  let list = []
-  try { list = await listResumes() } catch { list = [] }
-  if (!list.length) return templateReply('本机还没有已保存的简历记录。你可以填写下面的简历模板，我会优化内容并生成可下载的简历。')
-  const lines = [`本机已保存 ${list.length} 份简历：`, '']
-  list.slice(0, 8).forEach((item, index) => {
-    const date = item.createdAt ? new Date(item.createdAt) : null
-    const when = date && Number.isFinite(date.valueOf()) ? `${date.getMonth() + 1}月${date.getDate()}日` : ''
-    lines.push(`${index + 1}. ${item.name || '未命名'}${item.intent ? ` · ${item.intent}` : ''}${item.templateId ? ` · 模板 ${item.templateId}` : ''}${when ? ` · ${when}` : ''}`)
-  })
-  lines.push('', '如需继续修改或重新生成，可以直接把简历内容发给我优化。')
-  return { messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: lines.join('\n') }] }
+  if (library.templates.length) messages.push({ role: 'assistant', kind: 'resume-templates', agentId: 'resume', payload: library })
+  return { messages }
 }
 
 export { basicReply }

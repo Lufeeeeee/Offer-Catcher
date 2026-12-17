@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { AlertTriangle, ArrowRight, BarChart3, Bot, Briefcase, Check, ChevronDown, ChevronUp, Copy, Download, FileText, Info, LayoutTemplate, Lightbulb, MessageCircle, Paperclip, Pencil, RotateCw, ShieldCheck, Sparkles, Target, Undo2, Wand2, Workflow, Zap } from 'lucide-react'
 import { getAgent } from '../../lib/agents/registry.js'
 import { readinessTitle } from '../../lib/practiceFeedback.js'
-import { RESUME_INTAKE_TEMPLATE } from '../../lib/resumeAgent.js'
+import { RESUME_FIELDS_TEMPLATE } from '../../lib/resumeText.js'
+import { TEMPLATE_LIBRARY_ZIP, TEMPLATE_LIBRARY_ZIP_NAME, templateDownloadUrl, templateFileName } from '../../lib/templateCatalog.js'
 import { isMarkdown } from '../../lib/markdownLite.js'
 import { agentDisplayName } from '../../lib/workspaceModes.js'
 import MarkdownLite from './MarkdownLite.jsx'
@@ -13,6 +14,9 @@ export function AgentAvatar({ agentId, size = 30 }) {
   const Icon = icons[getAgent(agentId)?.icon] || Bot
   return <span aria-hidden="true" className={`inline-flex shrink-0 items-center justify-center rounded-control ${tones[agentId] || 'bg-paper text-muted'}`} style={{ width: size, height: size }}><Icon size={Math.round(size * .54)} /></span>
 }
+const formatResumePreview = (info = {}) => ['姓名', '年龄', '求职意向', '教育背景', '专业技能', '项目经历', '工作或实习经历', '自我评价', '联系方式']
+  .map((label, index) => { const key = ['name', 'age', 'intent', 'education', 'skills', 'projectsRaw', 'workRaw', 'selfEval', 'contactRaw'][index]; return info[key] ? `${label}：${info[key]}` : '' })
+  .filter(Boolean).join('\n')
 const errors = {
   'not-configured': '这条旧请求可以用本地分配重试，也可以在输入区用「＋」自选技能或配置模型。',
   network: '上次尝试时没有连上模型服务。可以重试，或在「系统设置」检查模型配置。',
@@ -44,59 +48,30 @@ function MessageActions({ text, onRegenerate, busy }) {
   </div>
 }
 
-function ResumePreviewCard({ payload: p, onSkill, onRestoreVersion, onDownloadResume, onSend }) {
-  const info = p.info || {}
-  const quality = p.quality
-  const issues = quality?.issues || []
-  return <div className="desk-result desk-resume-card">
-    <div className="desk-resume-card-head">
-      <div className="min-w-0">
-        <h3 className="flex items-center gap-2"><FileText size={18} className="shrink-0 text-accent" />{p.title || '个人简历'} <span className="desk-version-badge">V{p.version || 1}</span></h3>
-        <p className="mt-1 truncate text-xs text-text-subtle">{info.name || '候选人'}{info.intent ? ` · ${info.intent}` : ''}{p.templateName ? ` · ${p.templateName}` : p.templateId ? ` · ${p.templateId}` : ''}</p>
-      </div>
-      {quality && <span className={`desk-quality-badge ${quality.score >= 85 ? 'is-good' : quality.score >= 70 ? 'is-ok' : 'is-warn'}`}>{quality.level} {quality.score}</span>}
-    </div>
-    <div className="desk-resume-mock" aria-hidden="true">
-      <div className="desk-resume-mock-side">
-        <span className="desk-mock-line w-3/4" /><span className="desk-mock-line w-1/2" /><span className="desk-mock-line w-2/3" />
-      </div>
-      <div className="desk-resume-mock-main">
-        <span className="desk-mock-line w-1/2" /><span className="desk-mock-line w-full" /><span className="desk-mock-line w-11/12" /><span className="desk-mock-line w-4/5" /><span className="desk-mock-line w-full" /><span className="desk-mock-line w-2/3" />
-      </div>
-    </div>
-    {(p.notes?.length > 0 || issues.length > 0) && <ul className="desk-preview-notes">
-      {p.notes?.map((note, index) => <li key={index}><Check size={14} className="shrink-0 text-coach" /><span>{note}</span></li>)}
-      {issues.slice(0, 2).map((item) => <li key={item.id} className={item.level === 'error' ? 'text-danger' : undefined}><AlertTriangle size={14} className="shrink-0" /><span>{item.label}：{item.detail}</span></li>)}
-    </ul>}
-    <div className="desk-card-actions">
-      <button type="button" className="desk-card-btn primary" onClick={() => onSkill?.({ agentId: 'resume', skillId: 'resume.modify' })}><Pencil size={14} />继续修改</button>
-      <button type="button" className="desk-card-btn" onClick={() => onSkill?.({ agentId: 'resume', skillId: 'resume.templates' })}><LayoutTemplate size={14} />换模板</button>
-      <button type="button" className="desk-card-btn" onClick={() => onDownloadResume?.(p.info, p.templateId, 'docx')}><Download size={14} />下载 Word</button>
-      <button type="button" className="desk-card-btn" onClick={() => onDownloadResume?.(p.info, p.templateId, 'pdf')}><Download size={14} />下载 PDF</button>
-      {p.previousVersionId && onRestoreVersion && <button type="button" className="desk-card-btn" onClick={() => onRestoreVersion(p.previousVersionId)}><Undo2 size={14} />撤销上一版</button>}
-    </div>
-  </div>
-}
-
-function ResumeTemplatesCard({ payload: p, onSkill }) {
+function ResumeTemplatesCard({ payload: p }) {
   const templates = p.templates || []
+  const zipUrl = p.zipUrl || TEMPLATE_LIBRARY_ZIP
+  const zipName = p.zipName || TEMPLATE_LIBRARY_ZIP_NAME
   return <div className="desk-result desk-resume-card">
     <div className="desk-resume-card-head">
       <div className="min-w-0">
-        <h3 className="flex items-center gap-2"><LayoutTemplate size={18} className="shrink-0 text-accent" />挑选简历模板</h3>
-        <p className="mt-1 text-xs text-text-subtle">共 {p.total || templates.length} 款版式 · 点击下方模板即可选用</p>
+        <h3 className="flex items-center gap-2"><LayoutTemplate size={18} className="shrink-0 text-accent" />简历模板库 · 下载使用</h3>
+        <p className="mt-1 text-xs leading-5 text-text-subtle">共 {p.total || templates.length} 款 Word 模板。下载模板后自己填写；把 9 项内容发给我，我可以优化成更专业的简历文字。</p>
       </div>
+      <a className="desk-card-btn primary shrink-0" href={zipUrl} download={zipName} target="_blank" rel="noreferrer"><Download size={14} />下载全部模板</a>
     </div>
     <div className="desk-template-grid">
-      {templates.map((item) => <button type="button" key={item.id} className={`desk-template-item ${p.selectedId === item.id ? 'is-selected' : ''}`}
-        onClick={() => onSkill?.({ agentId: 'resume', skillId: 'resume.selectTemplate', templateId: item.id })} title={`使用模板：${item.name}`}>
-        <span className="desk-template-swatch" style={{ background: item.color || '#5158F6' }} aria-hidden="true"><i /><i /><i /></span>
-        <span className="min-w-0">
-          <strong className="block truncate">{item.name}</strong>
-          <small className="block truncate">{item.colorFamily || '通用'}{item.density ? ` · ${item.density}` : ''}{item.hasPhotoSlot ? ' · 可放照片' : ''}</small>
-        </span>
-        {p.selectedId === item.id && <Check size={14} className="shrink-0 text-accent" />}
-      </button>)}
+      {templates.map((item) => {
+        const url = item.downloadUrl || templateDownloadUrl(item.id)
+        return <a key={item.id} className="desk-template-item" href={url} download={item.fileName || templateFileName(item.id)} target="_blank" rel="noreferrer" title={`下载模板：${item.name}`}>
+          <span className="desk-template-swatch" style={{ background: item.color || '#5158F6' }} aria-hidden="true"><i /><i /><i /></span>
+          <span className="min-w-0 flex-1">
+            <strong className="block truncate">{item.name}</strong>
+            <small className="block truncate">{item.colorFamily || '通用'}{item.density ? ` · ${item.density}` : ''}{item.hasPhotoSlot ? ' · 可放照片' : ''}</small>
+          </span>
+          <Download size={14} className="shrink-0 text-accent" aria-hidden="true" />
+        </a>
+      })}
     </div>
   </div>
 }
@@ -209,19 +184,19 @@ export function MessageCard({ message: m, onHandoff, onRetry, onSkill, onSetting
     <div className="flex flex-wrap gap-3">{p.reason === 'not-configured' && <button type="button" className="desk-text-action" onClick={onSettings}>配置模型</button>}
       {onRetry && p.userMessageId && <button type="button" className="desk-text-action" onClick={() => onRetry(m.id)}><RotateCw size={13} />重试此请求</button>}</div>
   </div>
-  else if (m.kind === 'resume-preview') content = <ResumePreviewCard payload={p} onSkill={onSkill} onRestoreVersion={onRestoreVersion} onDownloadResume={onDownloadResume} onSend={onSend} />
-  else if (m.kind === 'resume-templates') content = <ResumeTemplatesCard payload={p} onSkill={onSkill} />
+  else if (m.kind === 'resume-preview') content = <div className="desk-result desk-resume-card"><h3 className="flex items-center gap-2"><FileText size={18} className="shrink-0 text-accent" />{p.title || '个人简历'}</h3>{p.info && <pre className="mt-2 whitespace-pre-wrap font-sans text-sm leading-6">{formatResumePreview(p.info)}</pre>}</div>
+  else if (m.kind === 'resume-templates') content = <ResumeTemplatesCard payload={p} />
   else if (m.kind === 'job-match') content = <JobMatchCard payload={p} open={open} onSkill={onSkill} />
   else if (m.kind === 'recruiter-screen') content = <RecruiterCard payload={p} open={open} />
   else if (m.kind === 'handoff' && p.skillId === 'resume.generate' && p.status !== 'returned') content = <div className="desk-result">
     <h3>填写简历模板</h3>
-    <p className="mt-2 text-sm leading-6">请按下面的模板填写真实信息，直接发送到对话里，简历助手会调用优化技能输出优化后的简历内容。</p>
-    <div className="my-3 whitespace-pre-line border-l-2 border-accent bg-paper px-3 py-2 text-sm leading-6">{RESUME_INTAKE_TEMPLATE}</div>
-    <button type="button" className="desk-text-action" onClick={() => onSend?.('选择简历模板')}>先挑一个简历模板<ArrowRight size={14} /></button>
+    <p className="mt-2 text-sm leading-6">请按下面的 9 项模板填写真实信息，直接发送到对话里，简历助手会调用优化技能输出优化后的简历文字。</p>
+    <div className="my-3 whitespace-pre-line border-l-2 border-accent bg-paper px-3 py-2 text-sm leading-6">{RESUME_FIELDS_TEMPLATE}</div>
+    <button type="button" className="desk-text-action" onClick={() => onSend?.('简历模板库')}>下载简历模板库<ArrowRight size={14} /></button>
   </div>
   else if (m.kind === 'handoff') content = <div className="desk-handoff">
     <div className="min-w-0"><h3>{p.label || '转交任务'}</h3><p>{p.status === 'returned' ? '已完成，结果已回到本任务。' : p.description}</p></div>
-    {p.target !== 'resume-modal' && <button type="button" className="oc-btn oc-btn-ghost shrink-0" onClick={() => open(p.target, p.args)}>{p.status === 'returned' ? '再次打开' : '打开'}<ArrowRight size={14} /></button>}
+    <button type="button" className="oc-btn oc-btn-ghost shrink-0" onClick={() => open(p.target, p.args)}>{p.status === 'returned' ? '再次打开' : '打开'}<ArrowRight size={14} /></button>
   </div>
   else if (m.kind === 'question') content = <div className="desk-result desk-question">
     <p className="flex flex-wrap gap-x-2 text-xs text-text-subtle"><span>{p.source === 'remote' ? '模型出题' : '本地出题'}</span>{p.deep && <span>真实性深度追问</span>}{p.resumeFileName && <span className="min-w-0 truncate" title={p.resumeFileName}>依据：{p.resumeFileName}</span>}</p>
@@ -233,12 +208,11 @@ export function MessageCard({ message: m, onHandoff, onRetry, onSkill, onSetting
   else if (m.kind === 'document') content = <div className="desk-result"><h3 className="flex items-center gap-2"><FileText size={18} className="shrink-0 text-accent" />{p.fileName || '简历文档'}</h3>
     {p.intent && <p className="mt-1 text-xs text-text-subtle">目标岗位：{p.intent}</p>}
     <div className="flex flex-wrap gap-x-4"><button className="desk-text-action" type="button" onClick={() => open('classic-configure')}>面试准备 <ArrowRight size={14} /></button>
-      {p.info && <button className="desk-text-action" type="button" onClick={() => onSkill({ agentId: 'resume', skillId: 'resume.modify' })}><Wand2 size={14} />继续修改</button>}</div>
+      {p.info && <button className="desk-text-action" type="button" onClick={() => onSkill({ agentId: 'resume', skillId: 'resume.modify' })}><Wand2 size={14} />继续修改文字</button>}</div>
   </div>
   else if (m.kind === 'file-change') content = <div className="desk-result"><h3 className="flex items-center gap-2"><Check size={16} className="text-coach" />简历优化内容</h3><p className="mt-2 text-sm">已优化：{p.changedFields?.map((f) => f.label).join('、')}</p>
-    <div className="flex flex-wrap gap-x-4"><button type="button" className="desk-text-action" onClick={() => onSkill({ agentId: 'resume', skillId: 'resume.modify' })}>继续修改</button>
-      <button type="button" className="desk-text-action" onClick={() => onSkill({ agentId: 'resume', skillId: 'resume.templates' })}>换模板</button>
-      <button type="button" className="desk-text-action" onClick={() => onSkill({ agentId: 'resume', skillId: 'resume.export' })}>导出简历</button></div>
+    <div className="flex flex-wrap gap-x-4"><button type="button" className="desk-text-action" onClick={() => onSkill({ agentId: 'resume', skillId: 'resume.modify' })}>继续修改文字</button>
+      <button type="button" className="desk-text-action" onClick={() => onSkill({ agentId: 'resume', skillId: 'resume.templates' })}>下载简历模板</button></div>
   </div>
   else if (m.kind === 'coach-summary') content = <CoachSummary payload={p} open={open} />
   else if (rich) content = <div className="desk-reply is-rich"><MarkdownLite text={m.text} />{m.streaming && <span className="desk-stream-caret" aria-hidden="true" />}</div>

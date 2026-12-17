@@ -65,7 +65,7 @@ test('明确任务在离线和已授权远程模式均本地派发，保留简�
     ['检查一下我的简历', 'resume.analyze', 'inline'],
     ['能不能用这个简历面试？', 'resume.analyze', 'inline'],
     ['把求职意向改为前端工程师', 'resume.modify', 'inline'],
-    ['帮我导出 Word', 'resume.export', 'inline'],
+    ['简历模板库', 'resume.templates', 'inline'],
     ['看看历史简历', 'resume.history', 'inline'],
     ['开始模拟面试', 'interview.full', 'handoff'],
     ['请出一道面试题', 'interview.quick', 'inline'],
@@ -113,14 +113,14 @@ test('补充分配只在远程已授权时发送本条短消息，不发送任�
   const fetch = t.mock.method(globalThis, 'fetch', async (_, init) => {
     assert.deepEqual(JSON.parse(init.body).messages.filter((m) => m.role === 'user'), [{ role: 'user', content: uncertainResume }])
     assert.doesNotMatch(init.body, /private|router-secret/)
-    return response('```json\n{"agentId":"resume","skillId":"resume.export","mode":"inline"}\n```')
+    return response('```json\n{"agentId":"resume","skillId":"resume.templates","mode":"inline"}\n```')
   })
   const context = { latestPracticeId: 'private-history', resumeFileName: 'private.pdf', resumeInfo: 'private-content' }
   const recentMessages = [{ role: 'user', text: 'private-prior-message' }]
   assert.equal((await route(uncertainResume, { context, recentMessages })).agentId, 'basic')
   assert.equal((await route(`${uncertainResume}\n教育背景：私有简历正文`, { aiSettings: REMOTE })).agentId, 'basic')
   const result = await route(uncertainResume, { aiSettings: REMOTE, context, recentMessages })
-  assert.deepEqual([result.skillId, result.mode], ['resume.export', 'inline'])
+  assert.deepEqual([result.skillId, result.mode], ['resume.templates', 'inline'])
   assert.equal(fetch.mock.callCount(), 1)
 })
 

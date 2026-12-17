@@ -190,7 +190,7 @@ export default function App() {
                   onSample={startAutoDemo}
                   onLoadSample={handleSample}
                   onAgent={() => openResumeChat('生成简历模板')}
-                  onHistory={() => openResumeChat('我的简历')}
+                  onHistory={() => openResumeChat('简历模板库')}
                   onPasteResume={handlePasteResume}
                   onFile={handleFile}
                   onDrop={handleDrop}

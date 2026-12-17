@@ -95,7 +95,7 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
     onHandoff('continue-practice', args, link)
   }
   const startInterview = (args = {}) => (ongoing || legacy ? resumePractice() : handoff('classic-configure', args))
-  const openResumes = () => { close(); setModal(null); ws.send('我的简历') }
+  const openResumes = () => { close(); setModal(null); ws.send('简历模板库') }
 
   const onPersonal = (id) => {
     close()
@@ -118,7 +118,7 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
   const attachments = (ws.task?.context?.attachments || [])
   const openAttachment = () => {
     const info = ws.task?.context?.resumeInfo || ws.material?.origin?.info
-    if (info) ws.send('导出我的简历')
+    if (info) ws.send('优化我的简历')
     else openResumes()
   }
   const nav = (mobile = false) => <LeftNav

@@ -45,6 +45,18 @@ export function catalogTemplates(list) {
     })
 }
 
+export const TEMPLATE_LIBRARY_ZIP = '/templates/单页简历326款.zip'
+export const TEMPLATE_LIBRARY_ZIP_NAME = '单页简历326款.zip'
+export const TEMPLATE_DOWNLOAD_DIR = '/templates/docx'
+
+export function templateDownloadUrl(id) {
+  return `${TEMPLATE_DOWNLOAD_DIR}/${encodeURIComponent(id)}.docx`
+}
+
+export function templateFileName(id) {
+  return `${id}.docx`
+}
+
 export const TEMPLATE_PREF_KEY = 'offer-catcher-template-preferences'
 
 export function normalizeTemplatePreferences(value, validIds = null) {
