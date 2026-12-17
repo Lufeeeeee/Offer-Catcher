@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { AGENTS, QA_AGENT, getAgent, getSkill } from '../src/lib/agents/registry.js'
+import { AGENTS, QA_AGENT, getAgent, getSkill, resolveExplicitRoute } from '../src/lib/agents/registry.js'
 import { routeMessage, resolveAgentSelection } from '../src/lib/agents/router.js'
 import { resumeQualityCheck, resumeFormat, resumeIntro, resumeVersionDiff, resumeExpand, resumeTailor, refillFieldsFrom, roleFromResumeMessage } from '../src/lib/agents/resumeAdapter.js'
 import { interviewerEvaluate, interviewerPressure, interviewerPlan } from '../src/lib/agents/interviewerAdapter.js'
@@ -101,6 +101,69 @@ test('新技能在统一模式下由本地规则准确分派，不请求远程�
   assert.deepEqual(resolveAgentSelection('interviewer', '来一场压力面试'), { agentId: 'interviewer', skillId: 'interview.pressure' })
   assert.deepEqual(resolveAgentSelection('coach', '用 STAR 优化回答'), { agentId: 'coach', skillId: 'coach.star' })
   assert.deepEqual(resolveAgentSelection('job', '帮我写求职打招呼语'), { agentId: 'job', skillId: 'job.greeting' })
+})
+
+test('全部 37 项技能均可被本地调度识别、可显式选择、且有执行实现', async (t) => {
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => { calls += 1; throw new Error('本地路由不应请求网络') })
+  const ctx = { latestPracticeId: 'p1', currentPracticeId: 'p1', hasQuestion: true, hasNewResume: true }
+  const samples = [
+    ['resume.generate', ['生成简历模板', '帮我制作一份简历', '简历填写模板']],
+    ['resume.optimize', ['优化我的简历文字', '帮我润色简历文字', '优化一下我的简历']],
+    ['resume.expand', ['帮我补写项目经历', '字数太少了，帮我扩写', '重写自我评价', '工作经历没写，帮我写一段']],
+    ['resume.tailor', ['按 Java 开发工程师岗位定制我的简历', '针对前端工程师优化简历', '按岗位定制简历：目标岗位 产品经理']],
+    ['resume.templates', ['简历模板库', '下载简历模板', '推荐一下简历模板']],
+    ['resume.analyze', ['分析我的简历', '检查一下我的简历', '能不能用这个简历面试？']],
+    ['resume.modify', ['把求职意向改为前端工程师', '把我的项目经历改得专业一点']],
+    ['resume.quality', ['帮我做一下简历质量体检', '简历质量评分']],
+    ['resume.format', ['帮我一键排版简历', '规范一下简历格式']],
+    ['resume.intro', ['帮我写一段面试自我介绍', '生成面试开场']],
+    ['resume.diff', ['对比一下简历版本差异', '简历改了哪些']],
+    ['resume.fromInterview', ['根据面试结果修改简历', '结合复盘优化简历']],
+    ['resume.history', ['我的简历', '查看历史简历']],
+    ['interview.quick', ['请出一道面试题', '来一道面试题']],
+    ['interview.deep', ['请对我上一题的回答做真实性深度追问', '深度追问我的回答']],
+    ['interview.evaluate', ['点评一下我的回答', '我的回答怎么样']],
+    ['interview.pressure', ['来一场压力面试', '地狱模式压力追问']],
+    ['interview.plan', ['给我一份面试准备计划', '面试备考计划']],
+    ['interview.hint', ['这道题怎么答，给点提示', '给作答思路提示']],
+    ['interview.full', ['开始模拟面试', '根据我的简历面试我']],
+    ['coach.review', ['复盘最近练习', '刚才有哪些回答不好']],
+    ['coach.advice', ['根据上次面试给我改进建议', '针对这次练习怎么改进']],
+    ['coach.star', ['帮我用 STAR 优化回答', '按 STAR 改写我的回答']],
+    ['coach.weakness', ['我想做薄弱项专项训练', '我的弱项有哪些']],
+    ['coach.trend', ['看看我的练习进步分析', '对比最近两场练习']],
+    ['coach.report', ['查看完整报告', '打开复盘报告']],
+    ['job.match', ['帮我分析岗位匹配度', '我适合这个岗位吗']],
+    ['job.jd', ['帮我解析这份 JD 岗位要求', '解析岗位描述']],
+    ['job.gap', ['帮我做能力差距分析', '给我一份提升计划']],
+    ['job.greeting', ['帮我写求职打招呼语', '生成求职开场白']],
+    ['job.screen', ['模拟招聘官筛选我的简历', 'HR 视角看我的简历']],
+    ['job.prepare', ['一键求职准备', '我要应聘 Java 开发工程师，帮我准备一下']],
+    ['qa.code', ['解释一下 JavaScript 闭包', '帮我排查这段代码的报错']],
+    ['qa.career', ['帮我做职业规划', '我该不该跳槽']],
+    ['qa.summarize', ['总结一下这份附件', '帮我提炼 PDF 的要点']],
+  ]
+  const allSkills = [...AGENTS, QA_AGENT].flatMap((agent) => agent.skills.map((skill) => ({ ...skill, agentId: agent.id })))
+  const tested = new Set(samples.map(([id]) => id))
+  const untested = allSkills.filter((skill) => !tested.has(skill.id) && skill.id !== 'qa.chat' && skill.id !== 'basic.reply')
+  assert.deepEqual(untested.map((skill) => skill.id), [], '存在未被本地调度覆盖的技能')
+  for (const [expected, list] of samples) {
+    for (const message of list) {
+      const route = await routeMessage({ message, aiSettings: LOCAL, unified: true, context: ctx })
+      assert.equal(route.skillId, expected, `${message} 应分派到 ${expected}，实际 ${route.skillId}`)
+      assert.equal(getSkill(route.agentId, route.skillId).id, expected)
+    }
+  }
+  for (const skill of allSkills) {
+    const route = resolveExplicitRoute({ agentId: skill.agentId, skillId: skill.id })
+    assert.ok(route && route.ok, `显式选择失败：${skill.id}`)
+    if (skill.mode === 'inline') {
+      const mod = await import(`../src/lib/agents/${skill.agentId === 'interviewer' ? 'interviewerAdapter' : skill.agentId === 'basic' ? 'basicAdapter' : skill.agentId + 'Adapter'}.js`)
+      assert.equal(typeof mod[skill.exec], 'function', `缺少执行函数 ${skill.exec}`)
+    }
+  }
+  assert.equal(calls, 0)
 })
 
 test('简历新技能：扩写补写与按岗位定制可路由、可执行且不新增数字', async (t) => {

@@ -7,7 +7,7 @@ import { AGENTS, QA_AGENT, getSkill, registryPromptFragment, resolveExplicitRout
 
 const localSkills = [
   ['resume.analyze', /(?:分析|审阅|检查|评估).{0,12}简历|(?:看一下|看看).{0,5}(?:我的?|当前|这份|这个)简历|简历.{0,12}(?:分析|审阅|检查|能.{0,3}面试|哪里.{0,4}改)|(?:能不能|可以|能否).{0,10}(?:用|拿).{0,8}简历.{0,6}面试/],
-  ['resume.modify', /(?:修改|润色|改一改|改一下|改改).{0,12}(?:简历|项目经历|实习经历|工作经历)|(?:把|将).{0,4}(?:求职意向|姓名|教育背景|联系方式|技能|项目经历|工作经历).{0,20}(?:改为|改成|更新为|修改为)/],
+  ['resume.modify', /(?:修改|润色|改一改|改一下|改改|改写|优化).{0,12}(?:简历|项目经历|实习经历|工作经历)|(?:把|将).{0,4}(?:求职意向|姓名|教育背景|联系方式|技能|项目经历|工作经历|项目|经历).{0,20}(?:改为|改成|更新为|修改为)|(?:把|将).{0,20}(?:改得|写得|修改得|润色得).{0,6}(?:专业|具体|详细|突出|简洁)/],
   ['interview.full', /(?:开始|继续|进入|来一场|安排一场|模拟一次).{0,14}(?:面试|面试练习)|(?:完整|一场).{0,4}模拟面试|(?:准备|开始)模拟面试|(?:根据|照着|按).{0,10}简历.{0,6}(?:面试|提问|考我)|(?:面试我|考考我)/],
   ['interview.quick', /(?:出|问|来|给|练).{0,4}(?:一|几|1)?道.{0,4}(?:面试题|题(?:[。！!？?\s]|$))|(?:快速提问|出题练习)/],
 ]
@@ -38,7 +38,7 @@ const coachAdvice = /(?:结合|根据|针对|基于).{0,16}(?:练习|面试|回�
 
 // 新增技能意图：与现有规则互斥或更具体时优先命中。
 const resumeQualityIntent = /(?:简历|简历质量).{0,6}(?:体检|打分|评分|质量检查|自检)|(?:体检|质量检查|自检).{0,6}简历/
-const resumeFormatIntent = /(?:排版|格式整理|整理格式|规范格式|一键整理).{0,8}简历|简历.{0,8}(?:排版|格式整理|一键整理)|一键排版/
+const resumeFormatIntent = /(?:排版|格式整理|整理格式|规范格式|一键整理|规范一下|整理一下|规范).{0,8}简历|简历.{0,8}(?:排版|格式整理|一键整理|格式)|一键排版/
 const resumeIntroIntent = /(?:自我介绍|面试开场).{0,8}(?:生成|写|准备|稿|怎么说|一段)|(?:生成|写|准备).{0,6}(?:自我介绍|面试开场)|自我介绍/
 const resumeDiffIntent = /(?:简历)?版本.{0,6}(?:对比|差异|区别)|对比.{0,4}(?:简历)?版本|改了哪些/
 const interviewEvaluateIntent = /(?:点评|评价|评估|打分|批改).{0,6}(?:我的)?(?:回答|答案)|(?:我的)?回答.{0,6}(?:点评|评价|怎么样|打几分)/
@@ -49,9 +49,9 @@ const coachWeaknessIntent = /薄弱项|弱项|短板.{0,6}(?:训练|练习|提�
 const coachTrendIntent = /进步分析|进步趋势|练习.{0,4}(?:趋势|对比|变化|进步)|(?:对比|比较).{0,6}(?:两次|最近两场).{0,4}练习/
 const jobParseJdIntent = /(?:解析|分析|拆解).{0,6}(?:JD|岗位描述|职位描述|招聘要求)|JD.{0,4}(?:解析|拆解)|岗位解析/
 const jobGapIntent = /(?:能力)?差距.{0,6}(?:分析|提升|计划)|提升计划|差距分析|补短板/
-const jobGreetingIntent = /(?:求职)?打招呼(?:语|话)?|打招呼消息|开场白.{0,4}(?:求职|应聘)/
+const jobGreetingIntent = /(?:求职)?打招呼(?:语|话)?|打招呼消息|(?:求职|应聘|投递).{0,4}开场白|开场白.{0,4}(?:求职|应聘)|(?:生成|写|帮我写|来一段).{0,6}(?:求职|应聘)?(?:开场白|打招呼)/
 const qaCodeIntent = /(?:解释|讲解|分析|帮我写|写一个|写段|排查|调试|修复).{0,10}(?:代码|函数|报错|bug|算法)|代码(?:报错|错误|问题)|(?:闭包|递归|排序算法|数据结构|时间复杂度)/
-const qaCareerIntent = /职业规划|职业发展|职业路径|未来.{0,4}(?:三到五年|3-5年|几年).{0,4}(?:规划|方向)|转行|要不要跳槽|职业选择/
+const qaCareerIntent = /职业规划|职业发展|职业路径|未来.{0,4}(?:三到五年|3-5年|几年).{0,4}(?:规划|方向)|转行|(?:要不要|该不该|是否|适不适合)跳槽|跳槽.{0,6}(?:建议|选择|时机)|职业选择/
 const qaSummarizeIntent = /(?:总结|摘要|概括|提炼).{0,6}(?:附件|文件|文档|这份|PDF|Word)|(?:附件|文件|文档).{0,6}(?:总结|摘要|要点)/i
 const latestPractice = /最近(?:一次|一场|的)?\s*(?:的)?(?:练习|面试)|(?:上次|上一场|上一次).{0,5}(?:练习|面试)|(?:复盘|报告).{0,4}(?:最近一次|上次|上一场)(?:[。！!？?\s]|$)/
 const currentPractice = /(?:这次|本次|当前|刚刚|刚才|刚结束).{0,4}(?:练习|面试)/
@@ -139,28 +139,34 @@ function classifyLocally(message, context) {
   if (context.hasNewResume && /^(?:帮我|请)?(?:看看|看一下|分析一下|检查一下|读一下)(?:吧)?[。！!？?\s]*$/.test(message)) matches.push('resume.analyze')
   if (interviewHint.test(message)) matches.push('interview.hint')
   if (followUp.test(message)) matches.push('followup')
-  if (badAnswers.test(message) && !matches.includes('coach.review')) matches.push('coach.review')
-  if (coachReport.test(message)) matches.push('coach.report')
-  else if (coachAdvice.test(message)) matches.push('coach.advice')
-  else if (coachReview.test(message)) matches.push('coach.review')
-
-  const [skillId] = matches
+  // 教练技能：用户提到「报告/建议/复盘」时优先走对应技能，不因同时命中面试题类关键词而被误判为模糊请求。
+  if (coachReport.test(message)) return coachRoute('coach.report', message, context)
+  if (coachAdvice.test(message) && !coachReview.test(message)) return coachRoute('coach.advice', message, context)
+  if (badAnswers.test(message) || coachReview.test(message)) return coachRoute('coach.review', message, context)
+  if (matches.includes('interview.full')) return skillRoute('interview.full', '识别到明确的任务', explicitInterviewArgs(message))
   if (matches.length > 1) return basicRoute()
+  const [skillId] = matches
   if (skillId === 'followup') return basicRoute(context.hasQuestion ? 'followup' : 'no-question')
   if (skillId === 'interview.hint' && !context.hasQuestion) return basicRoute('no-question')
-  if (skillId?.startsWith('coach.')) {
-    const aboutRecentTurn = badAnswers.test(message)
-    const useCurrent = currentPractice.test(message)
-    const entryId = latestPractice.test(message) && !currentPractice.test(message)
-      ? context.latestPracticeId
-      : useCurrent ? context.currentPracticeId
-        : aboutRecentTurn ? (context.currentPracticeId || context.latestPracticeId) : undefined
-    if (!entryId) return basicRoute(context.latestPracticeId ? 'choose-practice' : 'no-practice')
-    return skillRoute(skillId, '匹配已保存的练习', { entryId })
-  }
-  if (skillId) return skillRoute(skillId, '识别到明确的任务', skillId === 'interview.full' ? explicitInterviewArgs(message) : {})
+  if (skillId) return skillRoute(skillId, '识别到明确的任务', {})
   if (chooseInterview.test(message)) return basicRoute('choose-interview')
   return null
+}
+
+// 教练类技能需要绑定到某一场已保存练习：最近一场 / 当前练习 / 刚答得不好的那一场。
+// 「查看完整报告」在没有任何历史时也允许直接分派给教练（由教练引导去完成练习或打开练习记录）。
+function coachRoute(skillId, message, context) {
+  const aboutRecentTurn = badAnswers.test(message)
+  const useCurrent = currentPractice.test(message)
+  const entryId = latestPractice.test(message) && !currentPractice.test(message)
+    ? context.latestPracticeId
+    : useCurrent ? context.currentPracticeId
+      : aboutRecentTurn ? (context.currentPracticeId || context.latestPracticeId) : undefined
+  if (!entryId) {
+    if (skillId === 'coach.report' && /^(?:查看|打开|看).{0,6}报告/.test(message)) return skillRoute('coach.report', '打开复盘报告', {})
+    return basicRoute(context.latestPracticeId ? 'choose-practice' : 'no-practice')
+  }
+  return skillRoute(skillId, '匹配已保存的练习', { entryId })
 }
 
 function supplementalSkills(message) {
