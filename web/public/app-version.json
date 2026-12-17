@@ -1,0 +1,13 @@
+{
+  "versionCode": 3,
+  "versionName": "1.2",
+  "apkUrl": "/OfferCatcher.apk",
+  "releaseNotes": [
+    "支持检查更新：启动和回到前台时自动提示新版本，可一键下载安装",
+    "同步最新 AI 问答工作台、统一调度与全部 Agent 新技能",
+    "新增可视化思考过程与逐字流式输出",
+    "修复回答完成时白屏与 Android 15 全面屏适配问题"
+  ],
+  "force": false,
+  "publishedAt": "2026-12-17"
+}

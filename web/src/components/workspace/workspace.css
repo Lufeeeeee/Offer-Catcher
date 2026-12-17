@@ -335,6 +335,24 @@
 .desk-profile-stats strong { font-size: 18px; font-weight: 700; color: var(--desk-accent); }
 .desk-profile-stats small { font-size: 11.5px; color: var(--desk-sub); }
 .desk-profile-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 14px; }
+.desk-update-section { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--desk-rule); }
+.desk-update-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--desk-ink); }
+.desk-update-status { margin-top: 8px; font-size: 12px; line-height: 1.6; color: var(--desk-sub); }
+.desk-update-status.is-error { color: #A74E4E; }
+.desk-update-versions { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 16px 10px 14px; border-radius: 12px; background: var(--desk-side); border: 1px solid var(--desk-rule); }
+.desk-update-versions > div { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.desk-update-versions small { font-size: 11.5px; color: var(--desk-sub); }
+.desk-update-versions strong { font-size: 18px; font-weight: 700; color: var(--desk-sub); }
+.desk-update-versions .is-new strong { color: var(--desk-accent); }
+.desk-update-versions > span { color: #9AA0AE; font-size: 16px; }
+.desk-update-notes { display: grid; gap: 6px; padding-left: 18px; list-style: disc; font-size: 13px; line-height: 1.7; color: #3E4454; }
+.desk-update-progress { margin-top: 14px; display: grid; gap: 6px; font-size: 12px; color: var(--desk-sub); }
+.desk-update-bar { height: 8px; border-radius: 999px; background: #E8EAFF; overflow: hidden; }
+.desk-update-bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #7B81F2, #5158F6); transition: width 180ms ease; }
+.desk-update-notice { margin-top: 12px; padding: 9px 11px; border-radius: 9px; background: #EEF0FF; color: #3D44D6; font-size: 12.5px; line-height: 1.6; }
+.desk-update-error { margin-top: 12px; padding: 9px 11px; border-radius: 9px; background: #F9EEEE; color: #842F2B; font-size: 12.5px; line-height: 1.6; }
+.desk-update-foot { justify-content: flex-end; gap: 8px; }
+.desk-update-modal .desk-modal-body section { border-bottom: 0; padding-bottom: 4px; }
 .desk-modal-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px 10px 20px; border-top: 1px solid var(--desk-rule); background: var(--desk-side); }
 .desk-memory-clear { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; font-size: 12.5px; color: #A74E4E; }
 

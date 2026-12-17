@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Brain, Settings, Trash2, UserRound, X } from 'lucide-react'
+import { Brain, RefreshCw, Settings, Trash2, UserRound, X } from 'lucide-react'
 import { AGENT_MEMORY_EVENT, clearAgentMemory, memoryHighlights, readAgentMemory } from '../../lib/agentMemory.js'
 import { listLocalResumes } from '../../lib/localResumes.js'
 import { readPracticeHistory } from '../../lib/practiceHistory.js'
@@ -17,7 +17,7 @@ function useMemory() {
 }
 
 // 长期记忆与个人中心：查看已确认资料、求职偏好、面试薄弱项与练习历史，可清除记忆。
-export default function MemoryModal({ open, variant = 'memory', onClose, onOpenSettings, onOpenPractice, onOpenResumes }) {
+export default function MemoryModal({ open, variant = 'memory', onClose, onOpenSettings, onOpenPractice, onOpenResumes, update }) {
   const memory = useMemory()
   const { panelRef, onKeyDown } = useDialogFocus(open, onClose)
   if (!open) return null
@@ -59,6 +59,17 @@ export default function MemoryModal({ open, variant = 'memory', onClose, onOpenS
           <button type="button" className="oc-btn oc-btn-ghost" onClick={onOpenSettings}><Settings size={14} />系统设置</button>
           <button type="button" className="oc-btn oc-btn-ghost" onClick={onOpenPractice}>查看练习记录</button>
         </div>}
+        {isProfile && update?.supported && <section className="desk-update-section">
+          <h3>应用更新</h3>
+          <div className="desk-update-row">
+            <span>当前版本：{update.current?.versionName ? `v${update.current.versionName}` : '读取中…'}{update.current?.versionCode ? `（${update.current.versionCode}）` : ''}</span>
+            <button type="button" className="oc-btn oc-btn-ghost" disabled={update.status === 'checking'} onClick={() => { void update.check({ manual: true }); onClose?.() }}>
+              {update.status === 'checking' ? <RefreshCw size={14} className="desk-spin" /> : <RefreshCw size={14} />}
+              {update.status === 'checking' ? '检查中…' : '检查更新'}
+            </button>
+          </div>
+          {update.status !== 'idle' && update.status !== 'checking' && update.message && <p role="status" className={`desk-update-status ${update.status === 'error' ? 'is-error' : ''}`}>{update.message}</p>}
+        </section>}
       </div>
       {!isProfile && hasMemory && <footer className="desk-modal-foot">
         <button type="button" className="desk-memory-clear" onClick={() => { if (window.confirm('清除长期记忆？历史简历和练习记录不会被删除。')) clearAgentMemory() }}><Trash2 size={13} />清除长期记忆</button>

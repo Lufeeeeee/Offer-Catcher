@@ -6,12 +6,14 @@ import { generateDocx } from '../../lib/api.js'
 import { canRequestResumeLayout, requestResumeLayout } from '../../lib/resumeLayout.js'
 import { isNative, saveAndShareDocx } from '../../lib/native.js'
 import { isForcedAgent, normalizeMode } from '../../lib/workspaceModes.js'
+import useAppUpdate from '../../hooks/useAppUpdate.js'
 import ChatFlow from './ChatFlow.jsx'
 import HistoryPanel from './HistoryPanel.jsx'
 import InputBar from './InputBar.jsx'
 import LeftNav from './LeftNav.jsx'
 import MemoryModal from './MemoryModal.jsx'
 import ModelSelect from './ModelSelect.jsx'
+import UpdateModal from './UpdateModal.jsx'
 import WorkspaceDrawer from './WorkspaceDrawer.jsx'
 import './workspace.css'
 
@@ -31,6 +33,7 @@ async function saveResumeFile(bytes, filename) {
 
 export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory, onHandoff }, ref) {
   const ws = useWorkspaceTasks(iv)
+  const update = useAppUpdate()
   const composer = useRef(null)
   const shell = useRef(null)
   useKeyboardViewport(shell)
@@ -156,7 +159,7 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
         else ws.appendReturn({ kind: 'context', status: 'error', text: '一次只能读取一个简历或附件文件。请选择 PDF、Word(.docx)、TXT 或 Markdown 文件。' }, { taskId: ws.activeId })
       } else composer.current?.acceptFile(files[0])
     }}>
-    <div className="desk-shell" inert={drawer || modal ? '' : undefined}>
+    <div className="desk-shell" inert={drawer || modal || update.promptOpen ? '' : undefined}>
       <header className="desk-header">
         <button className="desk-icon desk-header-menu" type="button" aria-label="打开功能导航" onClick={(e) => openDrawer('left', e)}><PanelLeft size={18} /></button>
         <img className="desk-brand-icon" src="/offer-catcher-icon.svg" alt="" /><span className="desk-brand" lang="en">Offer Catcher</span>
@@ -194,8 +197,10 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
     {dragging && <div className="desk-drop" role="status"><div><Upload size={26} /><p>松开即可上传简历或附件</p><small>支持 PDF / Word(.docx) / TXT / Markdown</small></div></div>}
     {drawer && <WorkspaceDrawer key={drawer} side={drawer} openerRef={drawerOpener} label={drawer === 'left' ? '功能导航' : '历史会话'} close={close}>{drawer === 'left' ? nav(true) : historyPanel(true)}</WorkspaceDrawer>}
     <MemoryModal open={!!modal} variant={modal || 'memory'} onClose={() => setModal(null)}
+      update={update}
       onOpenSettings={() => { setModal(null); onOpenSettings() }}
       onOpenPractice={() => { setModal(null); history() }}
       onOpenResumes={() => { setModal(null); openResumes() }} />
+    <UpdateModal update={update} onClose={update.dismiss} />
   </div>
 })

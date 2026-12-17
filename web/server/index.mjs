@@ -11,6 +11,7 @@ import { catalogTemplates } from '../src/lib/templateCatalog.js'
 import { createResumeStore, ownerHash, resolveDataDir } from './store.mjs'
 import { createPreviewRenderer, renderWordPdf, WordPdfError } from './wordPdf.mjs'
 import { createStaticWeb } from './staticWeb.mjs'
+import { createAppVersionReader, normalizeAppVersion, resolveAppVersionFile } from './appVersion.mjs'
 import { decodePhotoData } from '../src/lib/photo.js'
 import { runAgentChat } from './agentChat.mjs'
 import { createSharedAI, SharedAiError } from './aiConfig.mjs'
@@ -250,7 +251,7 @@ async function handle(req, res, services) {
   res.setHeader('X-Content-Type-Options', 'nosniff')
   try {
     const route = new URL(req.url, 'http://localhost').pathname
-    const sharedRoute = route === '/api/ai-config' || route === '/api/ai/chat'
+    const sharedRoute = route === '/api/ai-config' || route === '/api/ai/chat' || route === '/api/app-version'
     if (sharedRoute) {
       res.setHeader('Vary', 'Origin')
       if (['https://localhost', 'capacitor://localhost'].includes(req.headers.origin)) {
@@ -266,6 +267,13 @@ async function handle(req, res, services) {
     if (route === '/api/health') {
       if (req.method !== 'GET') return methodNotAllowed(res, 'GET')
       return json(res, 200, { ok: true, service: 'offer-catcher-api', templates: templates.length })
+    }
+
+    if (route === '/api/app-version') {
+      if (req.method !== 'GET') return methodNotAllowed(res, 'GET')
+      const latest = await services.appVersion()
+      if (!latest) return errorJson(res, 503, 'APP_VERSION_UNAVAILABLE', '暂时无法获取版本信息')
+      return json(res, 200, { ok: true, ...latest })
     }
 
     if (route === '/api/templates') {
@@ -402,12 +410,17 @@ export function createApiServer({
   renderResume = process.env.OFFER_CATCHER_RENDER_RESUME === '1',
   previewRenderer = renderResume ? createPreviewRenderer() : { name: 'Word', render: renderWordPdf },
   serveWeb = process.env.OFFER_CATCHER_SERVE_WEB === '1',
+  appVersion,
+  appVersionFile,
   ...aiOptions
 } = {}) {
   const dir = resolveDataDir(dataDir)
+  const fixedVersion = appVersion ? normalizeAppVersion(appVersion) : null
+  const readAppVersion = appVersionFile ? createAppVersionReader(appVersionFile) : createAppVersionReader(resolveAppVersionFile(ROOT))
   const services = {
     resumes: createResumeStore(dir),
     ai: createSharedAI(dir, aiOptions),
+    appVersion: async () => fixedVersion || await readAppVersion(),
     limitChat: rateLimit(24, 120),
     limitAdmin: rateLimit(8, 40),
     limitPreview: rateLimit(12, 60),
