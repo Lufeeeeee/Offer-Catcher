@@ -2,7 +2,7 @@ import { chatRemote, isRemoteReady } from '../ai.js'
 import { DIFFICULTIES } from '../engine.js'
 import { isResumeIntakeMessage } from '../resumeAgent.js'
 import { recognizeBasicTopic } from './basicAdapter.js'
-import { AGENTS, getSkill, registryPromptFragment, resolveExplicitRoute } from './registry.js'
+import { AGENTS, QA_AGENT, getSkill, registryPromptFragment, resolveExplicitRoute } from './registry.js'
 
 const localSkills = [
   ['resume.generate', /(?:生成|制作|新建|起草|写一份|做一份|从头写).{0,12}简历|简历.{0,6}(?:生成|制作|从头写)/],
@@ -24,6 +24,24 @@ const followUp = /(?:追问我|继续追问|追问这道题|给我.{0,3}追问|�
 const coachReport = /(?:复盘报告|面试报告|练习报告|完整报告)|^(?:查看|打开|看)报告[。！!？?\s]*$/
 const coachReview = /(?:复盘|总结|点评).{0,14}(?:面试|练习|表现|回答)|(?:面试|练习|回答).{0,10}(?:复盘|点评)|^(?:请|帮我)?复盘(?:一下|吧)?[。！!？?\s]*$/
 const coachAdvice = /(?:结合|根据|针对|基于).{0,16}(?:练习|面试|回答).{0,18}(?:建议|怎么改进|如何改进|怎么提升)|(?:这次|上次|最近一次).{0,8}(?:练习|面试).{0,15}(?:改进建议|怎么改进|如何改进)/
+
+// 新增技能意图：与现有规则互斥或更具体时优先命中。
+const resumeQualityIntent = /(?:简历|简历质量).{0,6}(?:体检|打分|评分|质量检查|自检)|(?:体检|质量检查|自检).{0,6}简历/
+const resumeFormatIntent = /(?:排版|格式整理|整理格式|规范格式|一键整理).{0,8}简历|简历.{0,8}(?:排版|格式整理|一键整理)|一键排版/
+const resumeIntroIntent = /(?:自我介绍|面试开场).{0,8}(?:生成|写|准备|稿|怎么说|一段)|(?:生成|写|准备).{0,6}(?:自我介绍|面试开场)|自我介绍/
+const resumeDiffIntent = /(?:简历)?版本.{0,6}(?:对比|差异|区别)|对比.{0,4}(?:简历)?版本|改了哪些/
+const interviewEvaluateIntent = /(?:点评|评价|评估|打分|批改).{0,6}(?:我的)?(?:回答|答案)|(?:我的)?回答.{0,6}(?:点评|评价|怎么样|打几分)/
+const interviewPressureIntent = /压力面试|高压面试|地狱模式|毒舌面试|压力追问/
+const interviewPlanIntent = /(?:面试)?准备计划|备考计划|面试规划|怎么准备.{0,8}(?:面试|岗位)|面试.{0,6}(?:准备清单|准备步骤)/
+const coachStarIntent = /STAR.{0,8}(?:优化|改写|重写|润色|整理)|(?:用|按).{0,4}STAR.{0,4}(?:优化|改写|重写|组织)|(?:优化|改写|重写).{0,6}STAR/
+const coachWeaknessIntent = /薄弱项|弱项|短板.{0,6}(?:训练|练习|提升)|专项训练/
+const coachTrendIntent = /进步分析|进步趋势|练习.{0,4}(?:趋势|对比|变化|进步)|(?:对比|比较).{0,6}(?:两次|最近两场).{0,4}练习/
+const jobParseJdIntent = /(?:解析|分析|拆解).{0,6}(?:JD|岗位描述|职位描述|招聘要求)|JD.{0,4}(?:解析|拆解)|岗位解析/
+const jobGapIntent = /(?:能力)?差距.{0,6}(?:分析|提升|计划)|提升计划|差距分析|补短板/
+const jobGreetingIntent = /(?:求职)?打招呼(?:语|话)?|打招呼消息|开场白.{0,4}(?:求职|应聘)/
+const qaCodeIntent = /(?:解释|讲解|分析|帮我写|写一个|写段|排查|调试|修复).{0,10}(?:代码|函数|报错|bug|算法)|代码(?:报错|错误|问题)|(?:闭包|递归|排序算法|数据结构|时间复杂度)/
+const qaCareerIntent = /职业规划|职业发展|职业路径|未来.{0,4}(?:三到五年|3-5年|几年).{0,4}(?:规划|方向)|转行|要不要跳槽|职业选择/
+const qaSummarizeIntent = /(?:总结|摘要|概括|提炼).{0,6}(?:附件|文件|文档|这份|PDF|Word)|(?:附件|文件|文档).{0,6}(?:总结|摘要|要点)/i
 const latestPractice = /最近(?:一次|一场|的)?\s*(?:的)?(?:练习|面试)|(?:上次|上一场|上一次).{0,5}(?:练习|面试)|(?:复盘|报告).{0,4}(?:最近一次|上次|上一场)(?:[。！!？?\s]|$)/
 const currentPractice = /(?:这次|本次|当前|刚刚|刚才|刚结束).{0,4}(?:练习|面试)/
 const chooseInterview = /^(?:(?:我)?想|我准备|我想要|我要|我打算|想要)?(?:先)?(?:练习(?:一下)?面试|练面试|做(?:一?次)?模拟面试|模拟面试)[。！!？?\s]*$/
@@ -62,6 +80,25 @@ function classifyLocally(message, context) {
   if (fromInterviewResume.test(message)) return skillRoute('resume.fromInterview', '识别到结合复盘优化简历')
   if (jobPrepare.test(message)) return skillRoute('job.prepare', '识别到一键求职准备')
   if (jobScreen.test(message)) return skillRoute('job.screen', '识别到模拟招聘官筛选')
+
+  // 新增技能：更具体的意图优先于通用意图。
+  if (resumeQualityIntent.test(message)) return skillRoute('resume.quality', '识别到简历质量体检')
+  if (resumeFormatIntent.test(message)) return skillRoute('resume.format', '识别到一键排版整理')
+  if (resumeDiffIntent.test(message)) return skillRoute('resume.diff', '识别到简历版本对比')
+  if (resumeIntroIntent.test(message)) return skillRoute('resume.intro', '识别到生成面试自我介绍')
+  if (interviewPressureIntent.test(message)) return skillRoute('interview.pressure', '识别到压力面试追问')
+  if (interviewEvaluateIntent.test(message)) return skillRoute('interview.evaluate', '识别到回答即时点评')
+  if (interviewPlanIntent.test(message)) return skillRoute('interview.plan', '识别到面试准备计划')
+  if (coachStarIntent.test(message)) return skillRoute('coach.star', '识别到 STAR 回答优化')
+  if (coachWeaknessIntent.test(message)) return skillRoute('coach.weakness', '识别到薄弱项专项训练')
+  if (coachTrendIntent.test(message)) return skillRoute('coach.trend', '识别到练习进步分析')
+  if (jobParseJdIntent.test(message)) return skillRoute('job.jd', '识别到 JD 岗位解析')
+  if (jobGapIntent.test(message)) return skillRoute('job.gap', '识别到能力差距与提升计划')
+  if (jobGreetingIntent.test(message)) return skillRoute('job.greeting', '识别到求职打招呼语')
+  if (qaSummarizeIntent.test(message)) return skillRoute('qa.summarize', '识别到附件内容总结')
+  if (qaCareerIntent.test(message)) return skillRoute('qa.career', '识别到职业规划咨询')
+  if (qaCodeIntent.test(message)) return skillRoute('qa.code', '识别到编程与技术解答')
+
   if (jobMatch.test(message)) return skillRoute('job.match', '识别到岗位匹配分析')
   if (deepFollow.test(message)) return skillRoute('interview.deep', '识别到真实性深度追问')
 
@@ -103,7 +140,7 @@ function supplementalSkills(message) {
 
 // 统一模式（AI 问答 / 自动调度）：允许 AI 调度器在全部专业 Agent 与通用问答之间选择。
 function unifiedSkills() {
-  return [...new Set(AGENTS.flatMap((agent) => agent.skills.map((skill) => skill.id)))]
+  return [...new Set([...AGENTS, QA_AGENT].flatMap((agent) => agent.skills.map((skill) => skill.id)))]
 }
 
 const qaRoute = () => skillRoute('qa.chat', '交由 AI 问答', {})
@@ -131,6 +168,10 @@ export function resolveAgentSelection(agentId, message = '', context = {}) {
   if (agentId === 'qa') return pick('qa.chat')
   if (agentId === 'resume') {
     if (fromInterviewResume.test(text)) return pick('resume.fromInterview')
+    if (resumeQualityIntent.test(text)) return pick('resume.quality')
+    if (resumeFormatIntent.test(text)) return pick('resume.format')
+    if (resumeDiffIntent.test(text)) return pick('resume.diff')
+    if (resumeIntroIntent.test(text)) return pick('resume.intro')
     if (/(?:分析|审阅|检查|评估|诊断).{0,12}简历|(?:看一下|看看|检查).{0,5}(?:我的?|当前|这份|这个)简历|简历.{0,12}(?:分析|诊断|检查)/.test(text)) return pick('resume.analyze')
     if (context.hasNewResume && /^(?:帮我|请)?(?:看看|看一下|分析一下|检查一下|读一下)(?:吧)?[。！!？?\s]*$/.test(text)) return pick('resume.analyze')
     if (/(?:生成|制作|新建|起草|写一份|做一份|从头写).{0,12}简历|简历.{0,6}(?:生成|制作|从头写)|^从零制作/.test(text)) return pick('resume.generate')
@@ -140,18 +181,27 @@ export function resolveAgentSelection(agentId, message = '', context = {}) {
   }
   if (agentId === 'interviewer') {
     if (deepFollow.test(text)) return pick('interview.deep')
+    if (interviewPressureIntent.test(text)) return pick('interview.pressure')
+    if (interviewEvaluateIntent.test(text)) return pick('interview.evaluate')
+    if (interviewPlanIntent.test(text)) return pick('interview.plan')
     if (interviewHint.test(text)) return pick('interview.hint')
     if (/(?:开始|继续|进入|来一场|安排一场|模拟一次).{0,14}(?:面试|面试练习)|(?:完整|一场).{0,4}模拟面试|(?:准备|开始)模拟面试|(?:面试我|考考我)/.test(text)) return pick('interview.full')
     return pick('interview.quick')
   }
   if (agentId === 'coach') {
     if (coachReport.test(text)) return pick('coach.report')
+    if (coachStarIntent.test(text)) return pick('coach.star')
+    if (coachWeaknessIntent.test(text)) return pick('coach.weakness')
+    if (coachTrendIntent.test(text)) return pick('coach.trend')
     if (coachAdvice.test(text)) return pick('coach.advice')
     return pick('coach.review')
   }
   if (agentId === 'job') {
     if (jobScreen.test(text)) return pick('job.screen')
     if (jobPrepare.test(text)) return pick('job.prepare')
+    if (jobParseJdIntent.test(text)) return pick('job.jd')
+    if (jobGapIntent.test(text)) return pick('job.gap')
+    if (jobGreetingIntent.test(text)) return pick('job.greeting')
     return pick('job.match')
   }
   return null
@@ -166,7 +216,9 @@ export async function routeMessage({ message, selection, context = {}, aiSetting
   const allowed = unified ? unifiedSkills() : supplementalSkills(input)
   if (!allowed.length || !isRemoteReady(aiSettings)) return unified ? qaRoute() : basicRoute()
   const skillFragment = registryPromptFragment(allowed)
-  const qaFragment = unified ? '；{"id":"qa","name":"AI 问答","skills":[{"id":"qa.chat","label":"自由问答","mode":"inline","description":"通用问答、求职咨询、编程技术与职业发展"}]}' : ''
+  const qaFragment = unified
+    ? `；${JSON.stringify({ id: 'qa', name: 'AI 问答', skills: QA_AGENT.skills.map((skill) => ({ id: skill.id, label: skill.label, mode: skill.mode, description: skill.description })) })}`
+    : ''
   const messages = [
     { role: 'system', content: `你是 Offer Catcher 的调度助手。只给出入口建议，不执行任务。\n技能：${skillFragment}${qaFragment}\n只有消息明确请求对应专业入口才选择该技能；普通问答、求职咨询、编程技术、职业发展或无法确认时，选 {"agentId":"qa","skillId":"qa.chat"}。不要猜最接近的专业技能。只输出 JSON：{"agentId":"...","skillId":"...","args":{}}。` },
     { role: 'user', content: input },

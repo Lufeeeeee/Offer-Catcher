@@ -9,6 +9,8 @@ import { readPracticeHistory } from '../practiceHistory.js'
 import { reportForHistoryEntry } from '../practiceFeedback.js'
 import { checkResumeQuality, qualityNotes } from '../resumeQuality.js'
 import { readAgentMemory, buildMemoryPrompt } from '../agentMemory.js'
+import { organizeResumeIntake } from '../resumeOptimize.js'
+import { diffResumeInfo, listResumeVersions } from '../resumeVersions.js'
 import { basicReply } from './basicAdapter.js'
 
 const EDITABLE_FIELDS = ['name', 'intent', 'education', 'skills', 'projectsRaw', 'workRaw', 'selfEval', 'contactRaw']
@@ -256,6 +258,130 @@ export async function resumeFromInterview(ctx) {
     contextPatch: changedFields.length ? { resumeInfo: merged, templateId: template.templateId } : { templateId: template.templateId },
     preferences: { templateId: template.templateId, color: template.color, onePage: template.onePage },
   }
+}
+
+// 本地简历质量体检：不依赖远程模型，直接给出评分、篇幅与改进项。
+export async function resumeQualityCheck(ctx) {
+  const info = await resolveFullInfo(ctx)
+  if (!info) {
+    return { messages: [
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: '还没有可体检的简历。请先上传简历文件，或先生成一份简历。' },
+      generateHandoff(),
+    ] }
+  }
+  const memory = ctx.memory || readAgentMemory()
+  const quality = checkResumeQuality(info, {
+    templateId: ctx.task?.context?.templateId || memory?.preferences?.templateId,
+    jdText: ctx.task?.context?.jdText,
+    onePage: memory?.preferences?.onePage,
+  })
+  const lines = [
+    `简历质量评分：${quality.score} 分（${quality.level}）`,
+    `预计篇幅：${quality.pageEstimate} 页${quality.onePage ? '（符合单页）' : ''}`,
+    `正文约 ${quality.wordCount} 字`,
+  ]
+  if (quality.issues?.length) {
+    lines.push('', '待改进：')
+    quality.issues.forEach((item, index) => lines.push(`${index + 1}. ${item.label}：${item.detail}`))
+  } else {
+    lines.push('', '没有发现明显问题，可以直接用于投递。')
+  }
+  if (quality.passed?.length) lines.push('', `已通过：${quality.passed.join('、')}`)
+  return { messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: lines.join('\n') }] }
+}
+
+// 一键排版整理：规范教育背景、技能分隔与经历分段，并保存新版本预览。
+export async function resumeFormat(ctx) {
+  const info = await resolveFullInfo(ctx)
+  if (!info) {
+    return { messages: [
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: '还没有可整理的简历。请先上传简历文件，或先生成一份简历。' },
+      generateHandoff(),
+    ] }
+  }
+  const memory = ctx.memory || readAgentMemory()
+  const organized = editableInfo(organizeResumeIntake(info))
+  const changedFields = EDITABLE_FIELDS.filter((field) => (info[field] || '') !== (organized[field] || ''))
+  const template = await resolveTemplate(ctx, ctx.message, memory)
+  const versionInfo = ctx.saveVersion?.(organized, {
+    templateId: template.templateId,
+    changedFields,
+    note: '一键排版整理',
+  }) || { version: 1 }
+  const preview = buildPreview(organized, { template, changedFields, versionInfo, ctx })
+  const messages = [{
+    role: 'assistant', kind: 'text', agentId: 'resume',
+    text: changedFields.length
+      ? `已按简历规范整理：${changedFields.map((field) => FIELD_LABELS[field] || field).join('、')}。`
+      : '简历格式已经比较规范，已重新生成排版预览。',
+  }]
+  if (changedFields.length) {
+    messages.push({ role: 'assistant', kind: 'file-change', agentId: 'resume', payload: {
+      changedFields: changedFields.map((field) => ({ field, label: FIELD_LABELS[field] || field })),
+      reply: '一键排版整理', info: organized,
+    } })
+  }
+  messages.push({ role: 'assistant', kind: 'resume-preview', agentId: 'resume', payload: preview })
+  return {
+    messages,
+    contextPatch: changedFields.length ? { resumeInfo: organized, templateId: template.templateId } : { templateId: template.templateId },
+    preferences: { templateId: template.templateId, color: template.color, onePage: template.onePage },
+  }
+}
+
+// 生成 1 分钟面试自我介绍：只使用简历中已有事实，不编造经历或数字。
+export async function resumeIntro(ctx) {
+  const info = await resolveFullInfo(ctx)
+  const summary = ctx.summary || {}
+  if (!info && !summary.rawText) {
+    return { messages: [
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: '还没有可用于生成自我介绍的简历内容。请先上传简历，或生成一份简历。' },
+      generateHandoff(),
+    ] }
+  }
+  const name = info?.name || summary.name || '候选人'
+  const intent = info?.intent || summary.targetRole || ''
+  const education = (info?.education || summary.education || '').replace(/\n+/g, '，')
+  const skills = String(info?.skills || (summary.skills || []).join('、'))
+    .split(/[、,，;；\n/|]+/).map((item) => item.trim()).filter(Boolean).slice(0, 4)
+  const highlight = String(info?.projectsRaw || info?.workRaw || '')
+    .split(/\n+/).map((line) => line.trim()).filter(Boolean).slice(0, 2).join('；')
+  const intro = `面试官您好，我是${name}${intent ? `，应聘${intent}岗位` : ''}。${education ? `教育背景方面，${education}。` : ''}${skills.length ? `我熟悉${skills.join('、')}。` : ''}${highlight ? `在过往经历中，${highlight}。` : ''}我希望把这些经验用到这个岗位上，谢谢。`
+  const lines = [
+    '1 分钟自我介绍',
+    '',
+    intro,
+    '',
+    '面试开场要点：',
+    '- 先报姓名与应聘岗位，让面试官快速定位。',
+    '- 用 1—2 段真实经历说明你做过什么、结果如何。',
+    '- 结尾落到岗位匹配，表达加入意愿。',
+  ]
+  if (!highlight) lines.push('- 当前简历缺少项目/工作经历，建议补充一段真实经历后再使用。')
+  if (!education) lines.push('- 当前简历缺少教育背景，建议补充学校、专业与学历。')
+  return { messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: lines.join('\n') }] }
+}
+
+// 对比当前会话最近两个简历版本，列出字段改动前后内容。
+export async function resumeVersionDiff(ctx) {
+  const versions = listResumeVersions(ctx.task?.id)
+  if (versions.length < 2) {
+    return { messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: '当前会话还没有两个可对比的简历版本。先修改、优化或整理一次简历后，再来对比版本差异。' }] }
+  }
+  const [latest, previous] = versions
+  const diff = diffResumeInfo(previous.info, latest.info)
+  if (!diff.length) {
+    return { messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: `V${latest.version} 与 V${previous.version} 的内容一致，没有字段改动。` }] }
+  }
+  const clip = (value, max = 80) => {
+    const text = String(value || '').replace(/\s+/g, ' ').trim()
+    return text.length > max ? `${text.slice(0, max)}…` : text || '（空）'
+  }
+  const lines = [`V${previous.version} → V${latest.version} 共 ${diff.length} 处改动：`, '']
+  for (const item of diff) {
+    lines.push(`- ${item.label}：「${clip(item.before)}」 → 「${clip(item.after)}」`)
+  }
+  return { messages: [{ role: 'assistant', kind: 'text', agentId: 'resume', text: lines.join('\n') }] }
 }
 
 export { basicReply }

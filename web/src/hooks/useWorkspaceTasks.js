@@ -3,12 +3,12 @@ import { getAgent, getSkill } from '../lib/agents/registry.js'
 import { applyResumeIntake, applyReturn, interruptedTurn, lastUserMessage, retryTurn, rewindTurn } from '../lib/agents/workspaceFlow.js'
 import { deleteWorkspaceTask, readWorkspaceTasks, setActiveTaskId, upsertWorkspaceTask } from '../lib/agents/taskStore.js'
 import { basicReply } from '../lib/agents/basicAdapter.js'
-import { qaReply } from '../lib/agents/qaAdapter.js'
+import { qaReply, qaCode, qaCareer, qaSummarize } from '../lib/agents/qaAdapter.js'
 import { resolveAgentSelection, routeMessage } from '../lib/agents/router.js'
-import { resumeAnalyze, resumeModify, resumeFromInterview, editableInfo } from '../lib/agents/resumeAdapter.js'
-import { interviewerDeepFollowUp, interviewerHint, interviewerQuickQuestion } from '../lib/agents/interviewerAdapter.js'
-import { coachAdvice, coachReview } from '../lib/agents/coachAdapter.js'
-import { jobMatch, recruiterScreen, prepareApplication } from '../lib/agents/jobAdapter.js'
+import { resumeAnalyze, resumeModify, resumeFromInterview, resumeQualityCheck, resumeFormat, resumeIntro, resumeVersionDiff, editableInfo } from '../lib/agents/resumeAdapter.js'
+import { interviewerDeepFollowUp, interviewerHint, interviewerQuickQuestion, interviewerEvaluate, interviewerPressure, interviewerPlan } from '../lib/agents/interviewerAdapter.js'
+import { coachAdvice, coachReview, coachStar, coachWeakness, coachTrend } from '../lib/agents/coachAdapter.js'
+import { jobMatch, recruiterScreen, prepareApplication, jobParseJd, jobGap, jobGreeting } from '../lib/agents/jobAdapter.js'
 import { readResumeFile } from '../lib/readResumeFile.js'
 import { buildResumeText, isResumeIntakeMessage, RESUME_INTAKE_LIMIT } from '../lib/resumeAgent.js'
 import { parseResume } from '../lib/resumeParse.js'
@@ -18,9 +18,11 @@ import { getResumeVersion, saveResumeVersion } from '../lib/resumeVersions.js'
 import { AUTO_MODE, agentDisplayName, defaultAttachmentPrompt, isForcedAgent, modeTitle, normalizeMode } from '../lib/workspaceModes.js'
 
 const execute = {
-  basicReply, qaReply, resumeAnalyze, resumeModify, resumeFromInterview,
-  interviewerQuickQuestion, interviewerHint, interviewerDeepFollowUp,
-  coachReview, coachAdvice, jobMatch, recruiterScreen, prepareApplication,
+  basicReply, qaReply, qaCode, qaCareer, qaSummarize,
+  resumeAnalyze, resumeModify, resumeFromInterview, resumeQualityCheck, resumeFormat, resumeIntro, resumeVersionDiff,
+  interviewerQuickQuestion, interviewerHint, interviewerDeepFollowUp, interviewerEvaluate, interviewerPressure, interviewerPlan,
+  coachReview, coachAdvice, coachStar, coachWeakness, coachTrend,
+  jobMatch, recruiterScreen, prepareApplication, jobParseJd, jobGap, jobGreeting,
 }
 const uid = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`
 const stamp = (message) => ({ id: uid(), createdAt: Date.now(), ...message })

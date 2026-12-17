@@ -68,7 +68,9 @@ test('统一模式调度：AI 调度把消息分派到各专业 Agent 或通用�
     assert.deepEqual([route.agentId, route.skillId], [agentId, skillId], message)
   }
   const tech = await routeMessage({ message: '解释一下 JavaScript 闭包', aiSettings: LOCAL, unified: true })
-  assert.deepEqual([tech.agentId, tech.skillId], ['qa', 'qa.chat'])
+  assert.deepEqual([tech.agentId, tech.skillId], ['qa', 'qa.code'])
+  const general = await routeMessage({ message: '明天会下雨吗', aiSettings: LOCAL, unified: true })
+  assert.deepEqual([general.agentId, general.skillId], ['qa', 'qa.chat'])
   const greeting = await routeMessage({ message: '你好', aiSettings: LOCAL, unified: true })
   assert.equal(greeting.agentId, 'basic')
   assert.equal(calls, 0)

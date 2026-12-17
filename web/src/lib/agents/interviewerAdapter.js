@@ -2,6 +2,8 @@
 import { chatRemote, isRemoteReady, remoteHint, remoteQuestion } from '../ai.js'
 import { buildMemoryPrompt, readAgentMemory } from '../agentMemory.js'
 import { CLOSING_QUESTION, answerQuality, autoTierRange, difficultyById, firstQuestion, followUp, resolveRole } from '../engine.js'
+import { assessPracticeAnswer } from '../practiceRubric.js'
+import { formatRoleBrief, matchRoleKnowledge } from '../roleKnowledge.js'
 import { basicReply } from './basicAdapter.js'
 
 function resolveSettings(ctx) {
@@ -134,6 +136,92 @@ export async function interviewerDeepFollowUp(ctx) {
   if (typeof ctx.resumeFileName === 'string' && ctx.resumeFileName.trim()) payload.resumeFileName = ctx.resumeFileName
   return { messages: [
     { role: 'assistant', kind: 'question', agentId: 'interviewer', payload },
+    fullInterviewHandoff(),
+  ] }
+}
+
+// 回答即时点评：本地评估回答质量，给出得分、亮点与缺失要点。
+export async function interviewerEvaluate(ctx) {
+  const questionId = ctx.args?.questionId
+  const task = ctx.task || { messages: [] }
+  const cards = (task.messages || []).filter((m) => m?.kind === 'question' && typeof m.payload?.question === 'string')
+  const card = questionId != null ? cards.find((m) => m.id === questionId) : cards.at(-1)
+  if (questionId != null && !card) return missingQuestion()
+  if (card && card.payload.resumeSourceId !== ctx.resumeSourceId) return wrongSource()
+  const question = card?.payload.question?.trim() || ctx.currentQuestion || ctx.rounds?.at(-1)?.q || ''
+  const answer = typeof ctx.message === 'string' ? ctx.message.trim() : ''
+  if (!answer) return textReply('请先写下你的回答，我会从要点、结构、量化与深度四个维度给出点评。')
+  const settings = resolveSettings(ctx)
+  const role = resolveRole(ctx.summary, settings)
+  const quality = answerQuality(answer, role, question)
+  const rubric = assessPracticeAnswer({ question: question || answer, answer })
+  const missing = (rubric.items || []).filter((item) => item.status !== 'quoted')
+  const quoted = (rubric.items || []).filter((item) => item.status === 'quoted')
+  const lines = [`回答点评：${quality.score} 分`, '']
+  lines.push(quality.score >= 80 ? '整体表现：优秀，要点清晰且有支撑。' : quality.score >= 60 ? '整体表现：良好，基本切题，仍有提升空间。' : '整体表现：需要加强，回答还不够具体。')
+  lines.push('', `结构信号：${quality.structure ? `使用了 ${quality.structure} 处层次连接词` : '层次连接较少，建议用「首先/其次/最后」组织'}；量化数据：${quality.metrics ? `包含 ${quality.metrics} 处` : '暂未发现可核实的数字'}；深度信号：${quality.depth} 处。`)
+  if (quality.evasive) lines.push('', '注意：回答中存在回避或不确定表述，面试官可能继续追问。')
+  if (quality.stuffing) lines.push('', '注意：回答更像关键词堆砌，建议用完整句子说明你做了什么。')
+  if (quoted.length) lines.push('', `已体现的要点：${quoted.map((item) => item.label).join('、')}`)
+  if (missing.length) {
+    lines.push('', '待补充要点：')
+    missing.forEach((item, index) => lines.push(`${index + 1}. ${item.label}：${item.prompt}`))
+  }
+  if (!question) lines.push('', '当前没有关联的面试题，本次点评按通用回答标准给出。')
+  return { messages: [{ role: 'assistant', kind: 'text', agentId: 'interviewer', text: lines.join('\n') }] }
+}
+
+// 压力面试追问：地狱模式的高压问题，聚焦细节、取舍与可核实证据。
+export async function interviewerPressure(ctx) {
+  const questionId = ctx.args?.questionId
+  const task = ctx.task || { messages: [] }
+  const cards = (task.messages || []).filter((m) => m?.kind === 'question' && typeof m.payload?.question === 'string')
+  const card = questionId != null ? cards.find((m) => m.id === questionId) : cards.at(-1)
+  if (questionId != null && !card) return missingQuestion()
+  if (card && card.payload.resumeSourceId !== ctx.resumeSourceId) return wrongSource()
+  const answer = typeof ctx.message === 'string' ? ctx.message.trim() : ''
+  const focusSource = answer || card?.payload.question?.trim() || ctx.currentQuestion || ''
+  if (!focusSource) return textReply('请先给我一个回答或题目，我才能开始压力追问。')
+  const focus = focusSource.replace(/\s+/g, '').slice(0, 30)
+  const question = `你刚才说「${focus}${focusSource.replace(/\s+/g, '').length > 30 ? '…' : ''}」。我不想听概括——请给出具体数字、你个人的决策依据，以及如果重来一次你会推翻哪一步？说不出来，就说明这段经历还经不起追问。`
+  const payload = { question, source: 'local', tier: 4, deep: true, pressure: true }
+  if (ctx.resumeSourceId) payload.resumeSourceId = ctx.resumeSourceId
+  if (card) payload.replyTo = card.id
+  if (typeof ctx.resumeFileName === 'string' && ctx.resumeFileName.trim()) payload.resumeFileName = ctx.resumeFileName
+  return { messages: [
+    { role: 'assistant', kind: 'question', agentId: 'interviewer', payload },
+    fullInterviewHandoff(),
+  ] }
+}
+
+// 从“给我一份 Java 后端面试准备计划”这类消息中提取目标岗位。
+function roleFromMessage(message) {
+  const text = String(message || '')
+  const match = text.match(/(?:帮我|给我|做|准备|制定|生成)?\s*(?:一份|一个)?\s*([一-龥A-Za-z0-9+#./· -]{2,20}?)\s*(?:的)?(?:面试)?(?:准备计划|备考计划|面试规划|准备清单)/)
+  if (!match) return ''
+  return match[1].replace(/^(?:帮我|给我|做|准备|制定|生成|一份|一个)/, '').trim()
+}
+
+// 面试准备计划：根据目标岗位生成职责、技能、高频问题与练习步骤。
+export async function interviewerPlan(ctx) {
+  const settings = resolveSettings(ctx)
+  const role = ctx.task?.context?.role || roleFromMessage(ctx.message) || resolveRole(ctx.summary, settings) || ''
+  const brief = matchRoleKnowledge(role)
+  const label = role || brief.name || '目标岗位'
+  const lines = [`「${label}」面试准备计划`, '']
+  lines.push('一、岗位核心职责')
+  ;(brief.duties || []).slice(0, 4).forEach((item, index) => lines.push(`${index + 1}. ${item}`))
+  lines.push('', '二、需要准备的核心技能')
+  lines.push((brief.skills || []).slice(0, 6).map((item) => `· ${item}`).join('\n'))
+  lines.push('', '三、高频考察点')
+  ;(brief.points || []).slice(0, 5).forEach((item) => lines.push(`· ${item}`))
+  lines.push('', '四、练习步骤')
+  lines.push('1. 按「个人经历 → 代表项目 → 岗位技能 → 行为面试」准备 4 段 1 分钟素材。')
+  lines.push('2. 先用快速提问练 3 道题，再用完整模拟面试走一遍全流程。')
+  lines.push('3. 结束后用「面试复盘」查看薄弱项，并针对薄弱项重练。')
+  if (brief.source === 'local' && !role) lines.push('', '提示：在面试设置里填写目标岗位，可以获得更精准的职责与技能清单。')
+  return { messages: [
+    { role: 'assistant', kind: 'text', agentId: 'interviewer', text: lines.join('\n') },
     fullInterviewHandoff(),
   ] }
 }

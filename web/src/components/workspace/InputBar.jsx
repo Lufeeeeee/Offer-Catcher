@@ -34,7 +34,11 @@ function useWorkspaceVoice(onMerge) {
 }
 
 const CUES = [['当前简历', '（结合当前简历）'], ['最近练习', '（结合最近一次练习）'], ['面试设置', '（结合当前面试设置）']]
-const needsText = new Set(['resume.modify', 'coach.advice', 'basic.reply', 'qa.chat'])
+// 这些技能需要用户先输入内容（回答、指令或 JD），不能用技能名代替消息。
+const needsText = new Set([
+  'resume.modify', 'coach.advice', 'basic.reply', 'qa.chat',
+  'interview.evaluate', 'interview.pressure', 'coach.star', 'job.jd', 'qa.code', 'qa.career',
+])
 
 function placeholderFor({ recording, reply, chosen, mode }) {
   if (recording) return '面试录音中，结束后可以输入'
