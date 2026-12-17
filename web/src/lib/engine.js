@@ -8,27 +8,28 @@ export const DIFFICULTIES = [
   { id: 'novice', label: '小白模式', short: '小白', tier: 1, desc: '鼓励型导师 · 温和引导 · 建立信心' },
   { id: 'medium', label: '中等模式', short: '中等', tier: 2, desc: '专业稳重 · 标准节奏 · 适度追问' },
   { id: 'senior', label: '高端模式', short: '高端', tier: 3, desc: '严肃犀利 · 深挖原理 · 连续施压' },
-  { id: 'hell', label: '地狱模式', short: '地狱', tier: 4, desc: '毒舌高压 · 不满意就「对不起，下一位」· 极限追问' },
+  { id: 'hell', label: '地狱模式', short: '地狱', tier: 4, desc: '高标准严要求 · 不满意就「对不起，下一位」· 极限追问' },
 ]
 
 export const difficultyById = (id) => DIFFICULTIES.find((d) => d.id === id) || DIFFICULTIES[0]
 export const tierLabel = (tier) => ['小白', '中等', '高端', '地狱'][Math.min(4, Math.max(1, tier)) - 1]
 
-// 地狱档满意线：达到此分且非敷衍/堆砌才算「满意」；不满意时毒舌点评并直接淘汰，不再给机会。
+// 地狱档满意线：达到此分且非敷衍/堆砌才算「满意」；不满意时冷静坚定地点评并直接淘汰，不再给机会。
 export const HELL_PASS_LINE = 70
 
 // 逐轮人格化点评（单气泡前缀）：按档位与回答质量分带，roundIndex 轮换避免连续重复。
+// 全程保持专业、克制、对事不对人，不使用情绪化、讽刺或贬低性表达；
 // 地狱档不满意时坚定说「对不起，下一位」，不追加「再给一次机会」；小白档永不淘汰话术。
 const HELL_REJECT = [
-  '就这水平？对不起，下一位。',
-  '这种回答也敢来面试？对不起，下一位。',
-  '答得一塌糊涂。对不起，下一位。',
-  '这种回答浪费时间。对不起，下一位。',
-  '全是空话。对不起，下一位。',
+  '这个回答没有达到要求。对不起，下一位。',
+  '关键证据不足。对不起，下一位。',
+  '回答还停留在表面。对不起，下一位。',
+  '没有看到可核实的细节。对不起，下一位。',
+  '这个回答无法通过。对不起，下一位。',
 ]
 const REACTIONS = {
   1: {
-    good: ['不错，就是这个状态！', '很好，你越来越进入状态了。', '答得不错，继续保持这个节奏。'],
+    good: ['不错，就是这个状态。', '很好，你越来越进入状态了。', '答得不错，继续保持这个节奏。'],
     mid: ['没关系，慢慢来，我们一步一步说。', '思路是对的，再具体一点就更好了。', '别急，试着把一个细节讲清楚。'],
     bad: ['别灰心，换个你熟悉的角度说说看。', '没关系，谁都有卡壳的时候，我们换个简单的聊。', '不要紧，先说说你最有把握的那部分。'],
   },
@@ -38,12 +39,12 @@ const REACTIONS = {
     bad: ['这个回答有点空泛。', '太笼统了，我需要具体的信息。', '这样回答说服力不够。'],
   },
   3: {
-    good: ['勉强过关，别得意。', '还行，但别以为这就够了。', '算你答到点上了，继续。'],
-    mid: ['就这？我要听原理和取舍。', '不够，停留在表面了。', '这种程度还差得远，说点有深度的。'],
-    bad: ['你这是在浪费我们双方的时间。', '这种回答我没法往下问。', '太空了，认真一点。'],
+    good: ['回答到位，继续。', '思路清楚，有依据。', '这部分答得扎实。'],
+    mid: ['方向可以，但原理和取舍还没讲透。', '停在表面了，再往下说说为什么。', '细节还不够，说说你的判断依据。'],
+    bad: ['回答比较空泛，我需要具体细节。', '这样回答缺少支撑，请给出实际做法。', '内容还不够具体，请补充事实和依据。'],
   },
   4: {
-    good: ['哼，还算有点东西，别高兴太早。', '勉强能听，别得意，后面更难。', '算你过关，但别松懈。'],
+    good: ['这轮回答有依据，可以继续。', '论证清楚，下一问会更深。', '达到了要求，继续保持。'],
     mid: HELL_REJECT,
     bad: HELL_REJECT,
   },
@@ -529,18 +530,54 @@ function contextPrefix(settings) {
 
 // 首个问题：真实面试官开场 = 问候 + 请候选人自我介绍（聚焦岗位相关经历），
 // 不一上来就追问项目/技术细节；经历深挖留给自我介绍之后的追问。
+// 从「直接进入主题：Redis 缓存」这类消息中提取主题词。
+export function topicFromMessage(message = '') {
+  const text = String(message || '').trim()
+  const labeled = text.match(/(?:主题|话题|方向|领域)\s*[：:]\s*([^\n，,。；;]{1,40})/)
+  if (labeled?.[1]?.trim()) return labeled[1].trim()
+  const direct = text.match(/直接(?:问|聊|考|进入|开始)\s*([^\n，,。；;]{2,40})/)
+  if (direct?.[1]) {
+    const value = direct[1].trim().replace(/^(?:主题|话题|面试|一下|吧|的|我)+/, '').replace(/[。！!？?]+$/, '').trim()
+    if (value && !/^(?:主题|话题|面试|开始|提问|项目|项目经历|经历|技术|专业|专业问题|岗位|岗位问题|我|我项目|我的项目)$/.test(value)) return value.slice(0, 40)
+  }
+  return ''
+}
+
+// 直接进入主题时的第一问：跳过自我介绍，直接围绕指定主题 / 简历项目 / 岗位技能提问。
+export function directTopicQuestion(summary, settings, tier, roleBrief = null, topic = '') {
+  const label = String(topic || (typeof settings?.directTopic === 'string' ? settings.directTopic : '') || '').trim()
+  const role = resolveRole(summary, settings)
+  const lead = tier === 4 ? '我们直接进入主题。' : tier === 3 ? '时间有限，我们直接进入主题。' : tier === 1 ? '好的，我们直接进入主题，慢慢说就好。' : '好的，我们直接进入主题。'
+  if (label) {
+    return `${lead}请结合你的实际经历，谈谈你对「${label}」的理解，并举一个你亲手处理过的相关案例。`
+  }
+  const project = validProjects(summary)[0]
+  if (project?.name) {
+    return `${lead}先聊聊简历里的「${project.name}」：你负责哪一部分，做了哪些关键决定，最后结果如何？`
+  }
+  const skill = rankSkillsForRole(summary?.skills, role)[0]
+  if (skill) {
+    return `${lead}你的简历里提到 ${skill}，请结合一个真实场景说说你用它解决过什么问题、遇到过哪些坑。`
+  }
+  return `${lead}请谈谈你对「${role || '目标岗位'}」日常核心工作的理解，并举一个能体现你能力的实际例子。`
+}
+
 export function firstQuestion(summary, settings, tier, roleBrief = null) {
   const prefix = contextPrefix(settings)
   const roleLabel = resolveRole(summary, settings)
   const roleHint = roleLabel ? `你应聘的是「${roleLabel}」岗位。` : ''
   const dutyHint = roleBrief?.duties?.length ? `这个岗位日常涉及${roleBrief.duties[0]}等事务。` : ''
   const opening = tier === 4
-    ? '你好，我是今天的面试官。先说好，我说话难听；答得不好我会直接说「对不起，下一位」，不会再给第二次机会。我们开始。'
+    ? '你好，我是今天的面试官。我的标准比较高：回答不达标我会直接说「对不起，下一位」，不会再给第二次机会。我们开始。'
     : tier === 3
-      ? '你好，我是今天的面试官。时间有限，我不喜欢绕弯子。'
+      ? '你好，我是今天的面试官。时间有限，我们直接说重点。'
       : tier === 1
         ? '你好，我是今天的面试官。别紧张，我们先随便聊聊。'
         : '你好，我是今天的面试官，简历我已经看过了。'
+  // 直接进入主题：跳过自我介绍，直接问项目/技能/指定主题
+  if (settings?.directTopic) {
+    return `${opening}${prefix}${roleHint}${directTopicQuestion(summary, settings, tier, roleBrief, typeof settings.directTopic === 'string' ? settings.directTopic : '')}`
+  }
   const core = tier === 4
     ? '先做个自我介绍。一分钟说清楚你是谁、做过什么、凭什么胜任这个岗位。开始。'
     : tier === 3
@@ -605,6 +642,13 @@ export function interviewPlanNote(askedCount, summary, settings) {
   }
   const mix = `\n出题配比：${compositionNote(resolveRole(summary, settings))}`
   const roleLabel = resolveRole(summary, settings) || '目标岗位'
+  // 直接进入主题：跳过自我介绍，第一问直接围绕指定主题 / 项目 / 岗位能力提问
+  if (askedCount === 0 && settings?.directTopic) {
+    const topic = typeof settings.directTopic === 'string' ? settings.directTopic.trim() : ''
+    return topic
+      ? `当前是第 1 问：本次要求直接进入主题，跳过自我介绍与寒暄，直接围绕主题「${topic}」提出第一个专业问题，考察候选人的理解与实际做法。${mix}`
+      : `当前是第 1 问：本次要求直接进入主题，跳过自我介绍与寒暄，直接围绕目标岗位「${roleLabel}」或简历中的项目/技能提出第一个专业问题。${mix}`
+  }
   // 第 1 问固定为真实面试官开场：问候 + 自我介绍，不直接追问项目/技术
   if (askedCount === 0) {
     return `当前是第 1 问：开场问候后先请候选人做自我介绍（聚焦与目标岗位「${roleLabel}」相关的背景与经历），不要直接追问项目或技术细节；简历未列出具体项目时，不要强行要求候选人介绍一个代表性项目。${mix}`
@@ -896,33 +940,44 @@ export function scoreSession(rounds, settings, finalTier, summary, assessments =
 
 export const SATISFACTION_START = 0
 export const SATISFACTION_MAX = 100
+// 每轮满意度加分：高质量回答 +15 / 良好 +12 / 一般 +7，9 轮以内高质量作答可到 100（AI 代答也能满分），但两三轮不会直接爆满。
 export function satisfactionDelta(quality, tier = 2) {
   if (tier <= 1) {
     if (quality.evasive) return -3
     if (quality.stuffing) return -2
-    if (quality.score >= 80) return 10
-    if (quality.score >= 65) return 7
-    if (quality.score >= 50) return 4
-    if (quality.score >= 40) return 2
+    if (quality.score >= 80) return 16
+    if (quality.score >= 65) return 13
+    if (quality.score >= 50) return 9
+    if (quality.score >= 40) return 5
+    if (quality.score >= 15) return 2
     return 1
   }
-  if (quality.evasive) return -15
-  if (quality.stuffing) return -8
-  if (quality.score >= 80) return 8
-  if (quality.score >= 65) return 5
-  if (quality.score >= 50) return 2
-  if (quality.score >= 40) return -4
-  return -8
+  if (quality.evasive) return -12
+  if (quality.stuffing) return -7
+  if (quality.score >= 80) return 15
+  if (quality.score >= 65) return 12
+  if (quality.score >= 50) return 7
+  if (quality.score >= 40) return -2
+  return -6
 }
 
 export function nextSatisfaction(current, quality, tier = 2) {
   return clamp(current + satisfactionDelta(quality, tier))
 }
 
-export function interviewFeedback(current, quality, { tier = 2, remoteScore = null, demo = false } = {}) {
+// AI 代答的满意度计分：取模型评分与本地质量分中较高者，避免模型偏保守时优质代答也拿不到高分；
+// 仍受敷衍/堆砌判定约束，不会凭空满分。
+export function feedbackQuality(quality, { remoteScore = null, assisted = false } = {}) {
+  if (!remoteScore || quality.evasive || quality.stuffing) return { quality, remoteScore: null }
+  const score = assisted ? Math.max(remoteScore, quality.score ?? 0) : remoteScore
+  return { quality, remoteScore: score }
+}
+
+export function interviewFeedback(current, quality, { tier = 2, remoteScore = null, demo = false, assisted = false } = {}) {
   const feedbackTier = demo ? 1 : tier
-  const useRemote = remoteScore != null && !quality.evasive && !quality.stuffing
-  const evaluated = useRemote ? { ...quality, score: remoteScore } : quality
+  const scored = feedbackQuality(quality, { remoteScore, assisted })
+  const useRemote = scored.remoteScore != null && !quality.evasive && !quality.stuffing
+  const evaluated = useRemote ? { ...quality, score: scored.remoteScore } : quality
   const value = nextSatisfaction(current, evaluated, feedbackTier)
   const basis = quality.evasive ? '本地规则：未给出实质回答' : quality.stuffing ? '本地规则：疑似关键词堆砌'
     : `${useRemote ? '模型评估' : '本地规则'}：回答质量 ${evaluated.score}/100`

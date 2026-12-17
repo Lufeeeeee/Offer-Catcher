@@ -12,6 +12,7 @@ import {
   firstQuestion,
   followUp,
   interviewFeedback,
+  feedbackQuality,
   interviewerReaction,
   isHellRejected,
   interviewPlanNote,
@@ -27,6 +28,7 @@ import {
   scoreSession,
 } from '../src/lib/engine.js'
 import { extractSkills } from '../src/lib/skills.js'
+import { interviewerSystemPrompt } from '../src/lib/ai.js'
 
 const STUFFING = '限流 redis 并发 缓存 高并发 100% 200ms'
 const GOOD_TECH = '大促峰值期间，我负责订单接口的稳定性设计。首先通过 Redis + Lua 脚本实现分布式限流，然后设计了本地令牌桶降级链路，并配合监控告警。压测验证后，峰值 QPS 从 800 提升到 5000，接口延迟从 200ms 降到 80ms，成功率保持在 99.9%。'
@@ -301,7 +303,7 @@ test('简洁但切题保底：一句话正确答案不再被压到谷底，满�
   const lock = answerQuality('乐观锁')
   assert.ok(redis.score >= 55, `用了redis 得分 ${redis.score}`)
   assert.ok(lock.score >= 55, `乐观锁 得分 ${lock.score}`)
-  assert.equal(satisfactionDelta(redis), 2)
+  assert.equal(satisfactionDelta(redis), 7)
   const report = scoreSession(makeRounds(['用了redis', '乐观锁']), settings, 2, summary)
   assert.ok(report.scores.technical >= 60, `技术 ${report.scores.technical}`)
 })
@@ -330,17 +332,17 @@ test('属性：逐轮只显示实际加扣分，仅演示满格才触发庆祝',
 
 test('满意度：高质量回答加分，敷衍与堆砌扣分，中间档按分数分级', () => {
   assert.equal(SATISFACTION_START, 0)
-  assert.equal(satisfactionDelta(answerQuality(GOOD_TECH)), 8)
-  assert.equal(satisfactionDelta(answerQuality('不知道')), -15)
-  assert.equal(satisfactionDelta(answerQuality(STUFFING)), -8)
-  assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 85 }), 8)
-  assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 70 }), 5)
-  assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 60 }), 2)
-  assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 45 }), -4)
-  assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 30 }), -8)
+  assert.equal(satisfactionDelta(answerQuality(GOOD_TECH)), 15)
+  assert.equal(satisfactionDelta(answerQuality('不知道')), -12)
+  assert.equal(satisfactionDelta(answerQuality(STUFFING)), -7)
+  assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 85 }), 15)
+  assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 70 }), 12)
+  assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 60 }), 7)
+  assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 45 }), -2)
+  assert.equal(satisfactionDelta({ evasive: false, stuffing: false, score: 30 }), -6)
 })
 
-test('满意度钳制在 0–100，节奏放缓：连续 13 轮高质量回答才从 0 涨到 100', () => {
+test('满意度钳制在 0–100，节奏适中：7 轮高质量回答从 0 涨到 100，两轮不会爆满', () => {
   const good = answerQuality(GOOD_TECH)
   assert.equal(nextSatisfaction(95, good), 100)
   assert.equal(nextSatisfaction(100, good), 100)
@@ -348,33 +350,33 @@ test('满意度钳制在 0–100，节奏放缓：连续 13 轮高质量回答�
   assert.equal(nextSatisfaction(0, answerQuality('不知道')), 0)
   let sat = SATISFACTION_START
   for (let i = 0; i < 2; i += 1) sat = nextSatisfaction(sat, good)
-  assert.ok(sat <= 20, `两轮高质量不应爆满：${sat}`)
-  for (let i = 0; i < 11; i += 1) sat = nextSatisfaction(sat, good)
+  assert.ok(sat <= 35, `两轮高质量不应爆满：${sat}`)
+  for (let i = 0; i < 5; i += 1) sat = nextSatisfaction(sat, good)
   assert.equal(sat, 100)
 })
 
 test('满意度小白档更宽松：认真短答不扣分，敷衍/堆砌轻扣，高质量加分更多', () => {
   const short = answerQuality(NEUTRAL_SHORT)
   assert.equal(satisfactionDelta(short, 1), 1)
-  assert.equal(satisfactionDelta(short, 2), -8)
+  assert.equal(satisfactionDelta(short, 2), -6)
   assert.equal(satisfactionDelta(answerQuality('不知道'), 1), -3)
   assert.equal(satisfactionDelta(answerQuality(STUFFING), 1), -2)
-  assert.equal(satisfactionDelta(answerQuality(GOOD_TECH), 1), 10)
+  assert.equal(satisfactionDelta(answerQuality(GOOD_TECH), 1), 16)
   assert.equal(nextSatisfaction(50, short, 1), 51)
   assert.equal(nextSatisfaction(95, answerQuality(GOOD_TECH), 1), 100)
 })
 
-test('小白档鼓励但放缓：良好回答 15 轮、简短切题 25 轮内从 0 到 100，两轮不满', () => {
+test('小白档鼓励但节奏适中：良好回答 8 轮、简短切题 12 轮内从 0 到 100，两轮不满', () => {
   const good = { evasive: false, stuffing: false, score: 70 }
   const brief = { evasive: false, stuffing: false, score: 55 }
   let satGood = SATISFACTION_START
   for (let i = 0; i < 2; i += 1) satGood = nextSatisfaction(satGood, good, 1)
-  assert.ok(satGood <= 20, `小白档两轮不应爆满：${satGood}`)
-  for (let i = 0; i < 13; i += 1) satGood = nextSatisfaction(satGood, good, 1)
-  assert.equal(satGood, 100, `良好 15 轮应满：${satGood}`)
+  assert.ok(satGood <= 30, `小白档两轮不应爆满：${satGood}`)
+  for (let i = 0; i < 6; i += 1) satGood = nextSatisfaction(satGood, good, 1)
+  assert.equal(satGood, 100, `良好 8 轮应满：${satGood}`)
   let satBrief = SATISFACTION_START
-  for (let i = 0; i < 25; i += 1) satBrief = nextSatisfaction(satBrief, brief, 1)
-  assert.equal(satBrief, 100, `简短切题 25 轮内应满：${satBrief}`)
+  for (let i = 0; i < 12; i += 1) satBrief = nextSatisfaction(satBrief, brief, 1)
+  assert.equal(satBrief, 100, `简短切题 12 轮内应满：${satBrief}`)
 })
 
 test('自动演示脚本：固定问答一一对应、首答先问候，四条回答本地质量均 ≥72，连续作答满意度从 0 涨到 100', () => {
@@ -514,15 +516,35 @@ test('面试官人格点评：各档区分、地狱档不满意坚定说「对�
   }
 })
 
-test('地狱档开场声明毒舌人格，小白档保持温和开场', () => {
+test('地狱档开场声明严格标准但语气克制，小白档保持温和开场', () => {
   const hell = firstQuestion(summary, settings, 4)
   assert.ok(hell.includes('对不起，下一位'), `地狱档开场应声明淘汰话术：${hell}`)
-  assert.ok(hell.includes('我说话难听'))
+  assert.ok(hell.includes('标准比较高'))
+  assert.ok(!/说话难听|毒舌|刻薄|讽刺/.test(hell), `地狱档开场不应情绪化：${hell}`)
   assert.ok(!hell.includes('但我会再给你机会'), '地狱档开场不应承诺再给机会')
   assert.match(hell, /不会再给第二次机会/)
   const novice = firstQuestion(summary, settings, 1)
   assert.ok(novice.includes('别紧张'))
   assert.ok(!novice.includes('对不起，下一位'))
+})
+
+test('直接进入主题：跳过自我介绍，围绕指定主题/项目/技能直接出题', () => {
+  const summary = { name: '林然', education: '本科', skills: ['React', 'Redis'], projects: [{ name: '订单系统', detail: '限流' }], work: [], targetRole: '后端工程师' }
+  const settings = { companyMode: 'general', company: '', role: '后端工程师', difficulty: 'medium' }
+  const byTopic = firstQuestion(summary, { ...settings, directTopic: 'Redis 缓存' }, 2)
+  assert.ok(byTopic.includes('Redis 缓存'))
+  assert.ok(!byTopic.includes('自我介绍'))
+  const byProject = firstQuestion(summary, { ...settings, directTopic: true }, 2)
+  assert.ok(byProject.includes('订单系统'))
+  assert.ok(!byProject.includes('自我介绍'))
+  const plan = interviewPlanNote(0, summary, { ...settings, directTopic: 'Redis 缓存' })
+  assert.match(plan, /直接进入主题/)
+  assert.match(plan, /Redis 缓存/)
+  assert.ok(!plan.includes('先请候选人做自我介绍'))
+  const prompt = interviewerSystemPrompt(summary, { ...settings, directTopic: 'Redis 缓存' }, 2)
+  assert.match(prompt, /直接进入主题/)
+  assert.match(prompt, /Redis 缓存/)
+  assert.ok(!prompt.includes('第一个问题固定为开场问候'))
 })
 
 test('真实面试官开场：首问问候+自我介绍，第二问进入简历经历，无经历聊岗位', () => {
@@ -698,4 +720,20 @@ test('问候刷分漏洞修复：你好等非回答判敷衍，各档扣分；�
   assert.equal(real.evasive, false, '问候开头但含实质内容不应判敷衍')
   assert.ok(real.score >= 50)
   assert.equal(satisfactionDelta(answerQuality(NEUTRAL_SHORT), 1), 1, '认真短答小白档仍不扣分')
+})
+
+test('AI 代答满意度：取模型分与本地质量分较高者，优质代答 7 轮内可到 100，且敷衍/堆砌不享受加成', () => {
+  const good = { evasive: false, stuffing: false, score: 90 }
+  // 模型保守给 70 分时，本地 90 分的代答仍按 90 计分
+  assert.equal(feedbackQuality(good, { remoteScore: 70, assisted: true }).remoteScore, 90)
+  assert.equal(feedbackQuality(good, { remoteScore: 70, assisted: false }).remoteScore, 70)
+  assert.equal(feedbackQuality({ ...good, evasive: true }, { remoteScore: 95, assisted: true }).remoteScore, null)
+  let sat = 0
+  for (let i = 0; i < 7; i += 1) sat = interviewFeedback(sat, good, { tier: 2, remoteScore: 70, assisted: true }).value
+  assert.equal(sat, 100, `AI 代答 7 轮应能到 100：${sat}`)
+  // 连续优秀人工回答 7 轮也能满，但两轮不会爆满
+  let manual = 0
+  manual = interviewFeedback(manual, { evasive: false, stuffing: false, score: 85 }, { tier: 2 }).value
+  manual = interviewFeedback(manual, { evasive: false, stuffing: false, score: 85 }, { tier: 2 }).value
+  assert.ok(manual <= 35, `两轮高分不应爆满：${manual}`)
 })

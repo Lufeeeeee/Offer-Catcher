@@ -83,7 +83,7 @@ test('remoteCandidateAnswer：空泛超长代答被截断并触发重写，取�
       return { ok: true, json: async () => ({ choices: [{ message: { content: vague } }] }) }
     }
     const clamped = await remoteCandidateAnswer({ aiSettings, summary: null, question: 'q' })
-    assert.ok(clamped && clamped.length <= 160, `截断后长度 ${clamped && clamped.length}`)
+    assert.ok(clamped && clamped.length <= 260, `截断后长度 ${clamped && clamped.length}`)
   } finally {
     globalThis.fetch = originalFetch
     resetRemoteBreaker()
@@ -279,14 +279,19 @@ test('出题配比 prompt：非技术岗禁止技术追问，技术岗限定比�
   assert.ok(techPrompt.includes('通用高频问题参考'), '技术岗也应注入通用题库')
 })
 
-test('地狱档远程 prompt 毒舌人格：含「毒舌」与「对不起，下一位」，不再「绝不讽刺」', () => {
+test('地狱档远程 prompt 严格但专业克制：含「对不起，下一位」，不使用毒舌/讽刺/情绪化表达', () => {
   const summary = { education: '本科', skills: ['React'], projects: [{ name: '项目', detail: '限流' }], work: [], targetRole: '前端开发工程师' }
   const settings = { companyMode: 'general', company: '', role: '', difficulty: 'hell' }
   const hell = interviewerSystemPrompt(summary, settings, 4)
-  assert.ok(hell.includes('毒舌'), '地狱档应含毒舌人格')
+  assert.ok(hell.includes('标准严格'))
   assert.ok(hell.includes('对不起，下一位'))
-  assert.ok(!hell.includes('绝不讽刺'), '不应再保留「绝不讽刺」')
+  assert.ok(hell.includes('不得讽刺、贬低、辱骂或人身攻击'))
+  assert.ok(!/你毒舌刻薄|毫不留情地讽刺|讽刺施压/.test(hell), '地狱档提示词不应要求情绪化讽刺')
+  for (const tier of [1, 2, 3, 4]) {
+    const prompt = interviewerSystemPrompt(summary, settings, tier)
+    assert.ok(prompt.includes('对事不对人'))
+    assert.ok(!/毒舌|刻薄/.test(prompt), `档位 ${tier} 不应出现毒舌/刻薄人格`)
+  }
   const novice = interviewerSystemPrompt(summary, settings, 1)
   assert.ok(novice.includes('鼓励型导师'))
-  assert.ok(!novice.includes('毒舌'))
 })

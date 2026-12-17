@@ -21,7 +21,7 @@ export default function App() {
   const iv = useInterview()
   const {
     stage, parsing, parseInfo, fileName, error, summary, resumeOrigin,
-    mode, setMode, company, setCompany, role, setRole, difficulty, setDifficulty, jdText, setJdText, jdRequirements, setJdRequirements,
+    mode, setMode, company, setCompany, role, setRole, difficulty, setDifficulty, directTopic, setDirectTopic, jdText, setJdText, jdRequirements, setJdRequirements,
     lockedSettings, messages, interaction, recording, micActivity, seconds, interim, streamingText, draft, setDraft, speechNotice,
     voicePreferences, voiceActivity, voiceNotice, updateVoicePreferences, stopVoice, gender, setGender, spokenChars,
     tier, answerCount, soundOn, toggleSound, confirmOpen, setConfirmOpen,
@@ -84,6 +84,7 @@ export default function App() {
       if (args.company) setCompany(args.company)
       if (args.role) setRole(args.role)
       if (args.difficulty) setDifficulty(args.difficulty)
+      if (args.directTopic) setDirectTopic(typeof args.directTopic === 'string' ? args.directTopic : ' ')
       if (args.company || args.role) setMode('company')
     }
     setFlowOpen(true)
@@ -211,6 +212,8 @@ export default function App() {
                   setRole={setRole}
                   difficulty={difficulty}
                   setDifficulty={setDifficulty}
+                  directTopic={directTopic}
+                  setDirectTopic={setDirectTopic}
                   jdText={jdText}
                   setJdText={setJdText}
                   jdRequirements={jdRequirements}

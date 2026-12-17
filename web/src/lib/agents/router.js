@@ -1,5 +1,5 @@
 import { chatRemote, isRemoteReady } from '../ai.js'
-import { DIFFICULTIES } from '../engine.js'
+import { DIFFICULTIES, topicFromMessage } from '../engine.js'
 import { isResumeIntakeMessage } from '../resumeAgent.js'
 import { parseResumeFields, countResumeFields } from '../resumeText.js'
 import { recognizeBasicTopic } from './basicAdapter.js'
@@ -43,6 +43,7 @@ const resumeIntroIntent = /(?:自我介绍|面试开场).{0,8}(?:生成|写|准�
 const resumeDiffIntent = /(?:简历)?版本.{0,6}(?:对比|差异|区别)|对比.{0,4}(?:简历)?版本|改了哪些/
 const interviewEvaluateIntent = /(?:点评|评价|评估|打分|批改).{0,6}(?:我的)?(?:回答|答案)|(?:我的)?回答.{0,6}(?:点评|评价|怎么样|打几分)/
 const interviewPressureIntent = /压力面试|高压面试|地狱模式|毒舌面试|压力追问/
+const interviewDirectIntent = /(?:直接进入主题|直接开始(?:面试|提问|问)|跳过自我介绍|不用自我介绍|免自我介绍|直接(?:问|聊|考)我(?:项目|技术|专业|岗位)|直接(?:问|聊|考)\s*[：:]?\s*[^\n，,。；;]{2,30})/
 const interviewPlanIntent = /(?:面试)?准备计划|备考计划|面试规划|怎么准备.{0,8}(?:面试|岗位)|面试.{0,6}(?:准备清单|准备步骤)/
 const coachStarIntent = /STAR.{0,8}(?:优化|改写|重写|润色|整理)|(?:用|按).{0,4}STAR.{0,4}(?:优化|改写|重写|组织)|(?:优化|改写|重写).{0,6}STAR/
 const coachWeaknessIntent = /薄弱项|弱项|短板.{0,6}(?:训练|练习|提升)|专项训练/
@@ -92,6 +93,9 @@ function classifyLocally(message, context) {
   if (resumeTailorIntent.test(message) && !resumeTemplatesIntent.test(message)) return skillRoute('resume.tailor', '识别到按岗位定制简历')
   if (jobPrepare.test(message)) return skillRoute('job.prepare', '识别到一键求职准备')
   if (jobScreen.test(message)) return skillRoute('job.screen', '识别到模拟招聘官筛选')
+
+  // 直接进入主题：跳过自我介绍/寒暄，优先于「自我介绍」相关技能。
+  if (interviewDirectIntent.test(message)) return skillRoute('interview.direct', '识别到直接进入主题', { ...(topicFromMessage(message) ? { topic: topicFromMessage(message) } : {}) })
 
   // 扩写补写：对当前简历要求「内容太少/补写某项/重写某项」时命中；若同时提到「模板」或只是「优化/润色简历」则交给原有分支。
   const mentionsTemplate = /模板/.test(message)
@@ -225,6 +229,7 @@ export function resolveAgentSelection(agentId, message = '', context = {}) {
   }
   if (agentId === 'interviewer') {
     if (deepFollow.test(text)) return pick('interview.deep')
+    if (interviewDirectIntent.test(text)) return pick('interview.direct')
     if (interviewPressureIntent.test(text)) return pick('interview.pressure')
     if (interviewEvaluateIntent.test(text)) return pick('interview.evaluate')
     if (interviewPlanIntent.test(text)) return pick('interview.plan')

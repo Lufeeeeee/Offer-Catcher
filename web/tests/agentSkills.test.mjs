@@ -103,7 +103,7 @@ test('新技能在统一模式下由本地规则准确分派，不请求远程�
   assert.deepEqual(resolveAgentSelection('job', '帮我写求职打招呼语'), { agentId: 'job', skillId: 'job.greeting' })
 })
 
-test('全部 37 项技能均可被本地调度识别、可显式选择、且有执行实现', async (t) => {
+test('全部技能均可被本地调度识别、可显式选择、且有执行实现', async (t) => {
   let calls = 0
   t.mock.method(globalThis, 'fetch', async () => { calls += 1; throw new Error('本地路由不应请求网络') })
   const ctx = { latestPracticeId: 'p1', currentPracticeId: 'p1', hasQuestion: true, hasNewResume: true }
@@ -122,6 +122,7 @@ test('全部 37 项技能均可被本地调度识别、可显式选择、且有�
     ['resume.fromInterview', ['根据面试结果修改简历', '结合复盘优化简历']],
     ['resume.history', ['我的简历', '查看历史简历']],
     ['interview.quick', ['请出一道面试题', '来一道面试题']],
+    ['interview.direct', ['直接进入主题，开始面试', '跳过自我介绍，直接问项目', '直接进入主题：Redis 缓存']],
     ['interview.deep', ['请对我上一题的回答做真实性深度追问', '深度追问我的回答']],
     ['interview.evaluate', ['点评一下我的回答', '我的回答怎么样']],
     ['interview.pressure', ['来一场压力面试', '地狱模式压力追问']],

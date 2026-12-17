@@ -1,7 +1,7 @@
 // 快速提问从首问开始；显式追问只取本任务的所选题和本次回答。远程出题不可用时复用本地引擎。
 import { chatRemote, isRemoteReady, remoteHint, remoteQuestion } from '../ai.js'
 import { buildMemoryPrompt, readAgentMemory } from '../agentMemory.js'
-import { CLOSING_QUESTION, answerQuality, autoTierRange, difficultyById, firstQuestion, followUp, resolveRole } from '../engine.js'
+import { CLOSING_QUESTION, answerQuality, autoTierRange, difficultyById, directTopicQuestion, firstQuestion, followUp, resolveRole, topicFromMessage } from '../engine.js'
 import { assessPracticeAnswer } from '../practiceRubric.js'
 import { formatRoleBrief, matchRoleKnowledge } from '../roleKnowledge.js'
 import { basicReply } from './basicAdapter.js'
@@ -29,6 +29,26 @@ function taskQuestionCard(task, questionId) {
 const questionKey = (text) => text.replace(/[\s，。！？；：、,.!?;:]/g, '')
 const introRequest = /(?:请你?[先再]?|先)(?:用.{1,4}分钟)?(?:做(?:一?个|一下)?)?(?:简[单短]的?)?(?:自我介绍|介绍一下你?自己)/
 const isFreshFollowUp = (original, next) => !questionKey(original).includes(questionKey(next)) && !introRequest.test(next)
+
+// 直接进入主题：跳过开场与自我介绍，第一问直接围绕指定主题 / 项目 / 岗位技能。
+export async function interviewerDirectTopic(ctx) {
+  const message = typeof ctx.message === 'string' ? ctx.message : ''
+  const topic = ctx.args?.topic || topicFromMessage(message)
+  const settings = { ...resolveSettings(ctx), directTopic: topic || true, ...(topic ? { directTopicTopic: topic } : {}) }
+  const tier = resolveTier(settings, ctx.summary)
+  const question = directTopicQuestion(ctx.summary || {}, settings, tier, ctx.roleBrief || null, topic)
+  const payload = { question, source: 'local', tier, direct: true }
+  if (topic) payload.topic = topic
+  if (ctx.resumeSourceId) payload.resumeSourceId = ctx.resumeSourceId
+  if (typeof ctx.resumeFileName === 'string' && ctx.resumeFileName.trim()) payload.resumeFileName = ctx.resumeFileName
+  return { messages: [
+    { role: 'assistant', kind: 'question', agentId: 'interviewer', payload },
+    { role: 'assistant', kind: 'handoff', agentId: 'interviewer', payload: {
+      target: 'classic-configure', agentId: 'interviewer', skillId: 'interview.direct', label: '以「直接进入主题」开始完整面试',
+      description: '进入完整面试流程，跳过自我介绍，直接从项目与岗位问题开始', args: { directTopic: topic || true }, status: 'pending',
+    } },
+  ] }
+}
 
 const uploadHandoff = () => ({
   role: 'assistant', kind: 'handoff', agentId: 'interviewer',

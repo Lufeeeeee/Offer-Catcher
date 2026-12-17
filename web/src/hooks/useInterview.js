@@ -63,6 +63,7 @@ export default function useInterview() {
   const [company, setCompany] = useState(saved?.company || '')
   const [role, setRole] = useState(saved?.role || '')
   const [difficulty, setDifficulty] = useState(saved?.difficulty || 'auto')
+  const [directTopic, setDirectTopic] = useState(saved?.directTopic || '')
   const [jdText, setJdText] = useState(saved?.jdText || '')
   const [jdRequirements, setJdRequirements] = useState(Array.isArray(saved?.jdRequirements) ? saved.jdRequirements : [])
   const [resumeOrigin, setResumeOrigin] = useState(saved?.resumeOrigin || null)
@@ -241,7 +242,7 @@ export default function useInterview() {
     if (stage === 'interview' && !['waiting', 'closing'].includes(interaction)) return
     saveSession({
       v: 1, workspaceLink,
-      stage, summary, fileName, mode, company, role, difficulty, jdText, jdRequirements,
+      stage, summary, fileName, mode, company, role, difficulty, directTopic, jdText, jdRequirements,
       resumeOrigin: resumeOrigin?.resumeId ? { resumeId: resumeOrigin.resumeId, templateId: resumeOrigin.templateId } : null,
       lockedSettings, messages, tier, answerCount, satisfaction, draft, report, redos,
       practiceId: practiceIdRef.current,
@@ -259,7 +260,7 @@ export default function useInterview() {
       upStreak: upStreakRef.current,
       downStreak: downStreakRef.current,
     })
-  }, [workspaceLink, stage, summary, fileName, mode, company, role, difficulty, jdText, jdRequirements, resumeOrigin,
+  }, [workspaceLink, stage, summary, fileName, mode, company, role, difficulty, directTopic, jdText, jdRequirements, resumeOrigin,
     lockedSettings, messages, tier, answerCount, satisfaction, interaction, draft, report, redos])
 
   const didRestoreRef = useRef(false)
@@ -384,7 +385,7 @@ export default function useInterview() {
       text: item.text.trim(),
       excerpt: isExactResumeExcerpt(item.excerpt, sourceText) ? item.excerpt.trim() : '',
     }))
-    const settings = override || { companyMode: mode, company: company.trim(), role: role.trim(), difficulty, requirements }
+    const settings = override || { companyMode: mode, company: company.trim(), role: role.trim(), difficulty, requirements, ...(directTopic.trim() ? { directTopic: directTopic.trim() } : directTopic !== '' ? { directTopic: true } : {}) }
     resetRemoteBreaker()
     lockedRef.current = settings
     setLockedSettings(settings)
@@ -517,7 +518,7 @@ export default function useInterview() {
     setStreamingText('')
 
     const effectiveQuality = remoteScore != null ? { ...quality, score: remoteScore } : quality
-    const feedback = interviewFeedback(satisfactionRef.current, quality, { tier: roundTier, remoteScore, demo: settings.demo })
+    const feedback = interviewFeedback(satisfactionRef.current, quality, { tier: roundTier, remoteScore, demo: settings.demo, assisted })
     satisfactionRef.current = feedback.value
     setSatisfaction(feedback.value)
     setRoundFeedback(feedback)
@@ -985,6 +986,7 @@ export default function useInterview() {
     setCompany('')
     setRole('')
     setDifficulty('auto')
+    setDirectTopic('')
     setLockedSettings(null)
     setMessages([])
     setRecording(false)
@@ -1040,7 +1042,7 @@ export default function useInterview() {
   return {
     workspaceLink, setWorkspaceLink, intakeSourceId, prepareWorkspaceFlow, practiceId: practiceIdRef.current,
     stage, parsing, parseInfo, fileName, error, summary, resumeOrigin,
-    mode, setMode, company, setCompany, role, setRole, difficulty, setDifficulty, jdText, setJdText, jdRequirements, setJdRequirements,
+    mode, setMode, company, setCompany, role, setRole, difficulty, setDifficulty, directTopic, setDirectTopic, jdText, setJdText, jdRequirements, setJdRequirements,
     lockedSettings, messages, interaction, recording, micActivity, seconds, interim, streamingText, draft, setDraft, speechNotice,
     tier, answerCount, voicePreferences, voiceActivity, voiceNotice, updateVoicePreferences, stopVoice, gender, setGender, spokenChars,
     soundOn: voicePreferences.autoRead, toggleSound: () => updateVoicePreferences({ autoRead: !voicePreferencesRef.current.autoRead }),

@@ -80,6 +80,7 @@ export const MODE_ACTIONS = {
   interviewer: [
     { id: 'interview-full', label: '开始完整面试', description: '选择岗位与难度，进入语音模拟面试', icon: 'MessageSquareText', action: 'interview-full' },
     { id: 'interview-quick', label: '快速练一道题', description: '先来一道高频题热身', icon: 'Zap', action: 'send', prompt: '请出一道面试题', selection: { agentId: 'interviewer', skillId: 'interview.quick' } },
+    { id: 'interview-direct', label: '直接进入主题', description: '跳过自我介绍，直接围绕项目与岗位提问', icon: 'FastForward', action: 'ask', prompt: '直接进入主题，开始面试' },
     { id: 'interview-hell', label: '压力面试', description: '地狱模式，连续追问施压', icon: 'Flame', action: 'interview-hell' },
     { id: 'interview-deep', label: '真实性深度追问', description: '针对回答核实细节与个人贡献', icon: 'ShieldCheck', action: 'send', prompt: '请针对我的回答做真实性深度追问', selection: { agentId: 'interviewer', skillId: 'interview.deep' } },
   ],

@@ -30,6 +30,7 @@ export const AGENTS = [
     description: '模拟面试出题、追问、即时点评、准备计划与作答思路提示',
     skills: [
       { id: 'interview.quick', label: '快速提问/追问练习', mode: 'inline', exec: 'interviewerQuickQuestion', description: '快速出一道面试题或针对某回答追问练习' },
+      { id: 'interview.direct', label: '直接进入主题', mode: 'inline', exec: 'interviewerDirectTopic', description: '跳过开场寒暄与自我介绍，直接围绕目标岗位、简历项目或你指定的主题提问' },
       { id: 'interview.deep', label: '真实性深度追问', mode: 'inline', exec: 'interviewerDeepFollowUp', description: '针对回答中的细节和真实性做深度追问' },
       { id: 'interview.evaluate', label: '回答即时点评', mode: 'inline', exec: 'interviewerEvaluate', description: '点评你的回答，给出得分、亮点、缺失要点与改进方向' },
       { id: 'interview.pressure', label: '压力面试追问', mode: 'inline', exec: 'interviewerPressure', description: '用地狱模式的高压追问检验回答的细节、取舍与量化证据' },

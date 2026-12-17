@@ -128,6 +128,7 @@ function JobDescription({ jdText, setJdText, requirements, setRequirements, resu
 
 export default function ConfigureStage({
   summary, fileName, mode, setMode, company, setCompany, role, setRole, difficulty, setDifficulty,
+  directTopic = '', setDirectTopic,
   jdText = '', setJdText, jdRequirements = EMPTY_REQUIREMENTS, setJdRequirements,
   onEditResume, onStart, voicePreferences, onVoicePreferencesChange,
 }) {
@@ -377,6 +378,35 @@ export default function ConfigureStage({
           })}
         </div>
       </div>
+
+      {setDirectTopic && (
+        <div className="oc-panel p-6 sm:p-8">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-bold tracking-[-0.025em]">开场方式</h2>
+              <p className="mt-1.5 text-xs leading-5 text-muted">默认先问候并请你做自我介绍；也可以跳过开场，直接进入主题提问。</p>
+            </div>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <button type="button" onClick={() => setDirectTopic('')} aria-pressed={!directTopic}
+              className={cx('rounded-inset border p-4 text-left transition-all', !directTopic ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-2')}>
+              <span className="block text-sm font-semibold">标准开场</span>
+              <span className="mt-1 block text-xs leading-5 text-muted">问候 + 自我介绍，再进入经历与专业问题</span>
+            </button>
+            <button type="button" onClick={() => setDirectTopic((v) => v || ' ')} aria-pressed={!!directTopic}
+              className={cx('rounded-inset border p-4 text-left transition-all', directTopic ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-2')}>
+              <span className="block text-sm font-semibold">直接进入主题</span>
+              <span className="mt-1 block text-xs leading-5 text-muted">跳过自我介绍，第一问直接围绕项目/技能/指定主题</span>
+            </button>
+          </div>
+          {directTopic !== '' && (
+            <label className="mt-4 block">
+              <span className="mb-2 block text-xs font-medium text-muted">主题（可选，留空则自动从简历项目与目标岗位出题）</span>
+              <input value={directTopic.trim()} onChange={(event) => setDirectTopic(event.target.value || ' ')} placeholder="例如：Redis 缓存与高并发处理（留空自动出题）" className="oc-field" />
+            </label>
+          )}
+        </div>
+      )}
 
       <VoiceControls preferences={voicePreferences} onChange={onVoicePreferencesChange} microphoneTest onCheckActive={setCheckingMic} />
       <div className="oc-panel p-6 sm:p-8">
