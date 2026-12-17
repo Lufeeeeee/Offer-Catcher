@@ -13,7 +13,7 @@ export default function ThinkingPanel({ thinking }) {
 
   if (!thinking) return null
   const writing = thinking.phase === 'writing' || thinking.status === 'writing'
-  const lines = thinking.lines || []
+  const lines = Array.isArray(thinking.lines) ? thinking.lines : []
   const visible = writing || collapsed ? lines.slice(-1) : lines
   return <section className={`desk-think ${writing ? 'is-writing' : ''}`} aria-live="polite" aria-label="思考过程">
     <div className="desk-think-head">
@@ -29,7 +29,7 @@ export default function ThinkingPanel({ thinking }) {
         {collapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
       </button>
     </div>
-    {!collapsed && <ol className="desk-think-lines">
+    {!collapsed && visible.length > 0 && <ol className="desk-think-lines">
       {visible.map((line, index) => {
         const last = index === visible.length - 1
         return <li key={index} className={last && !writing ? 'is-active' : ''}>

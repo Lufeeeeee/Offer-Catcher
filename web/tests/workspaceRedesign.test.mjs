@@ -9,6 +9,7 @@ import { resolveAgentSelection, routeMessage } from '../src/lib/agents/router.js
 import { qaReply, buildQaMessages } from '../src/lib/agents/qaAdapter.js'
 import { isMarkdown, parseBlocks, parseInline } from '../src/lib/markdownLite.js'
 import { REVEAL_INTERVAL_MS, abortableSleep, nextChunkSize, nextRevealedText } from '../src/lib/streamReveal.js'
+import { clearThinkingStage, markThinkingWriting, setThinkingStage } from '../src/lib/thinkingState.js'
 
 const LOCAL = { provider: 'local' }
 const REMOTE = { provider: 'custom', baseURL: 'https://qa.example/v1', apiKey: 'qa-secret', model: 'qa-model' }
@@ -317,4 +318,22 @@ test('流式输出节奏：长文本分块递增，短文本收尾，等待可�
   const t0 = Date.now()
   await abortableSleep(5000, done.signal)
   assert.ok(Date.now() - t0 < 200)
+})
+
+
+test('思考过程状态：传入非法 lines 不抛错，进入 writing 不改变标题，清理只删除当前任务', () => {
+  const first = setThinkingStage({}, 't1', 'understand', '理解需求', ['收到消息', '', '提取目标'])
+  assert.deepEqual(first.t1.lines, ['收到消息', '提取目标'])
+  const safe = setThinkingStage(first, 't1', 'agent', '思考中', undefined)
+  assert.deepEqual(safe.t1.lines, [])
+  assert.equal(safe.t1.phase, 'agent')
+  const writing = markThinkingWriting(safe, 't1')
+  assert.equal(writing.t1.status, 'writing')
+  assert.equal(writing.t1.title, '思考中')
+  assert.equal(markThinkingWriting(writing, 't1'), writing)
+  const other = setThinkingStage(writing, 't2', 'router', '调度', ['分析'])
+  const cleared = clearThinkingStage(other, 't1')
+  assert.equal(cleared.t1, undefined)
+  assert.ok(cleared.t2)
+  assert.equal(clearThinkingStage({}, 'missing').t2, undefined)
 })

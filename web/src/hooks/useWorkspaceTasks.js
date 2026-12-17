@@ -17,6 +17,7 @@ import { checkResumeQuality, qualityNotes } from '../lib/resumeQuality.js'
 import { getResumeVersion, saveResumeVersion } from '../lib/resumeVersions.js'
 import { AUTO_MODE, agentDisplayName, defaultAttachmentPrompt, isForcedAgent, modeTitle, normalizeMode } from '../lib/workspaceModes.js'
 import { REVEAL_INTERVAL_MS, abortableSleep, nextRevealedText } from '../lib/streamReveal.js'
+import { clearThinkingStage, markThinkingWriting, setThinkingStage } from '../lib/thinkingState.js'
 
 const execute = {
   basicReply, qaReply, qaCode, qaCareer, qaSummarize,
@@ -207,19 +208,16 @@ export default function useWorkspaceTasks(iv) {
     // 思考过程：按阶段更新“正在做什么”，阶段结束后追加到 steps 供回顾。
     const setThink = (phase, title, lines, status = 'running') => {
       if (!current()) return
-      setThinking((prev) => ({
-        ...prev,
-        [id]: { phase, title, lines: lines.filter(Boolean), status },
-      }))
+      setThinking((prev) => setThinkingStage(prev, id, phase, title, lines, status))
+    }
+    // 仅更新当前阶段的运行状态（如进入逐字输出），不改变阶段标题与要点。
+    const markThinkWriting = () => {
+      if (!current()) return
+      setThinking((prev) => markThinkingWriting(prev, id))
     }
     const finishThink = () => {
       if (!current()) return
-      setThinking((prev) => {
-        if (!prev[id]) return prev
-        const next = { ...prev }
-        delete next[id]
-        return next
-      })
+      setThinking((prev) => clearThinkingStage(prev, id))
     }
     let material = materialFor(task)
     let sourceAtStart = task.context.resumeSourceId
@@ -251,7 +249,7 @@ export default function useWorkspaceTasks(iv) {
       }
     }
     const onDelta = (partial) => {
-      setThink((prev) => prev[id] && prev[id].status !== 'writing' ? { ...prev, [id]: { ...prev[id], status: 'writing' } } : prev)
+      markThinkWriting()
       streamTo(partial, { streaming: true })
     }
     const clearStream = () => {
