@@ -53,8 +53,8 @@ export async function jobMatch(ctx) {
   const info = await resumeInfoOf(ctx)
   if (!info && !ctx.summary?.rawText) {
     return { messages: [
-      { role: 'assistant', kind: 'text', agentId: 'job', text: '还没有简历，无法分析岗位匹配度。请先上传简历或用简历 Agent 生成一份。' },
-      { role: 'assistant', kind: 'text', agentId: 'resume', text: '生成简历后再做岗位匹配：请先发送「生成简历模板」，填写真实经历后我会调用优化技能输出优化后的简历内容。' },
+      { role: 'assistant', kind: 'text', agentId: 'job', text: '还没有简历，无法分析岗位匹配度。请先上传简历，或发送「生成简历模板」填写 9 项真实信息，我会帮你优化简历文字。' },
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: '做好简历文字后再做岗位匹配：请先发送「生成简历模板」，填写真实经历后我会调用优化技能输出优化后的简历内容。' },
     ] }
   }
   const jdText = ctx.task?.context?.jdText || cleanJd(ctx.message)
@@ -121,8 +121,8 @@ export async function jobGap(ctx) {
   const info = await resumeInfoOf(ctx)
   if (!info && !ctx.summary?.rawText) {
     return { messages: [
-      { role: 'assistant', kind: 'text', agentId: 'job', text: '还没有简历，无法分析能力差距。请先上传简历或生成一份简历。' },
-      { role: 'assistant', kind: 'text', agentId: 'resume', text: '生成简历后再做能力差距分析：请先发送「生成简历模板」，填写真实经历后我会调用优化技能输出优化后的简历内容。' },
+      { role: 'assistant', kind: 'text', agentId: 'job', text: '还没有简历，无法分析能力差距。请先上传简历，或发送「生成简历模板」填写 9 项真实信息，我会帮你优化简历文字。' },
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: '做好简历文字后再做能力差距分析：请先发送「生成简历模板」，填写真实经历后我会调用优化技能输出优化后的简历内容。' },
     ] }
   }
   const jdText = ctx.task?.context?.jdText || cleanJd(ctx.message)
@@ -162,7 +162,7 @@ export async function jobGreeting(ctx) {
   if (!info && !summary.rawText) {
     return { messages: [
       { role: 'assistant', kind: 'text', agentId: 'job', text: '还没有简历信息，无法生成针对性的打招呼语。请先上传简历，或告诉我你的姓名、求职意向和核心经历。' },
-      { role: 'assistant', kind: 'text', agentId: 'resume', text: '生成简历后再生成打招呼语：请先发送「生成简历模板」，填写真实经历后我会调用优化技能输出优化后的简历内容。' },
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: '做好简历文字后再生成打招呼语：请先发送「生成简历模板」，填写真实经历后我会调用优化技能输出优化后的简历内容。' },
     ] }
   }
   const role = roleFrom(ctx, memory) || info?.intent || summary.targetRole || '目标岗位'
@@ -182,8 +182,8 @@ export async function recruiterScreen(ctx) {
   const info = await resumeInfoOf(ctx)
   if (!info && !ctx.summary?.rawText) {
     return { messages: [
-      { role: 'assistant', kind: 'text', agentId: 'job', text: '还没有简历可供筛选。请先上传简历或生成一份简历。' },
-      { role: 'assistant', kind: 'text', agentId: 'resume', text: '生成简历后再做招聘官筛选：请先发送「生成简历模板」，填写真实经历后我会调用优化技能输出优化后的简历内容。' },
+      { role: 'assistant', kind: 'text', agentId: 'job', text: '还没有简历可供筛选。请先上传简历，或发送「生成简历模板」填写 9 项真实信息，我会帮你优化简历文字。' },
+      { role: 'assistant', kind: 'text', agentId: 'resume', text: '做好简历文字后再做招聘官筛选：请先发送「生成简历模板」，填写真实经历后我会调用优化技能输出优化后的简历内容。' },
     ] }
   }
   const jdText = ctx.task?.context?.jdText || cleanJd(ctx.message)

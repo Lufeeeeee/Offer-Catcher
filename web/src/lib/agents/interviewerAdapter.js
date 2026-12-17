@@ -47,7 +47,7 @@ export async function interviewerQuickQuestion(ctx) {
   if (card && card.payload.resumeSourceId !== ctx.resumeSourceId) return wrongSource()
   if (!ctx.summary) {
     return { messages: [
-      { role: 'assistant', kind: 'text', agentId: 'interviewer', text: '还没有简历，无法定向出题。请先上传简历或用简历Agent生成一份。' },
+      { role: 'assistant', kind: 'text', agentId: 'interviewer', text: '还没有简历，无法定向出题。请先上传简历，或发送「生成简历模板」填写 9 项真实信息，我会帮你优化简历文字。' },
       uploadHandoff(),
     ] }
   }

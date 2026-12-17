@@ -74,7 +74,7 @@ export default function UploadStage({ parsing, parseInfo, fileName, error, onSam
             {onLoadSample && <button type="button" onClick={onLoadSample} className="oc-btn oc-btn-ghost"><FileText size={15} /> 载入示例简历</button>}
           </div>
           <div className="mt-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-t border-line pt-3">
-            {onAgent && <button type="button" onClick={onAgent} className="inline-flex min-h-11 items-center gap-2 rounded text-sm font-medium text-accent hover:underline"><Wand2 size={16} /> 没有简历？让 Agent 帮我做一份</button>}
+            {onAgent && <button type="button" onClick={onAgent} className="inline-flex min-h-11 items-center gap-2 rounded text-sm font-medium text-accent hover:underline"><Wand2 size={16} /> 没有简历？先下载模板并优化文字</button>}
             {onSample && <button type="button" onClick={onSample} className="inline-flex min-h-11 items-center gap-1.5 rounded text-xs font-medium text-muted hover:text-ink"><Play size={13} /> 播放演示简历</button>}
           </div>
         </>
