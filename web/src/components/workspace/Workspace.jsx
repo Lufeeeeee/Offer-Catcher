@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useImperativeHandle, useRef, useState } from 'react'
 import { useKeyboardViewport } from '../../hooks/useKeyboardViewport.js'
+import { isNative } from '../../lib/native.js'
 import { ChevronRight, Clock3, PanelLeft, PanelRight, PanelRightOpen, Upload, UserRound } from 'lucide-react'
 import useWorkspaceTasks from '../../hooks/useWorkspaceTasks.js'
 import { isForcedAgent, normalizeMode } from '../../lib/workspaceModes.js'
@@ -86,6 +87,7 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
     if (info) ws.send('优化我的简历')
     else openResumes()
   }
+  const goHome = () => { close(); window.location.hash = '#/' }
   const nav = (mobile = false) => <LeftNav
     mode={mode}
     collapsed={!mobile && leftCollapsed}
@@ -95,6 +97,7 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
     onPersonal={onPersonal}
     onSettings={() => { close(); onOpenSettings() }}
     onProfile={() => { close(); setModal('profile') }}
+    onHome={isNative() ? undefined : goHome}
   />
   const historyPanel = (mobile = false) => <HistoryPanel
     tasks={ws.tasks}

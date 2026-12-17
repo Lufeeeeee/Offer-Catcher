@@ -7,6 +7,8 @@ const App = lazy(() => import('./App.jsx'))
 // 哈希路由：#/app → 应用本体；其余（#/、#features 等页内锚点）→ 首页。
 // 安卓 App 原生壳默认直接进入工作台，不展示网页宣传页。
 function getRoute() {
+  // 明确请求返回介绍页时优先回落地页（网页端）；原生壳仍直接进工作台。
+  if (window.location.hash === '#/' && !isNative()) return 'home'
   if (window.location.hash.startsWith('#/app')) return 'app'
   if (isNative()) return 'app'
   return 'home'

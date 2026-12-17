@@ -1,10 +1,10 @@
-import { Brain, Clock3, FolderOpen, MessageCircle, PanelLeftClose, PanelLeftOpen, Plus, Settings, UserRound } from 'lucide-react'
+import { Brain, Clock3, FolderOpen, House, MessageCircle, PanelLeftClose, PanelLeftOpen, Plus, Settings, UserRound } from 'lucide-react'
 import { PERSONAL_ITEMS, isForcedAgent } from '../../lib/workspaceModes.js'
 
 const PERSONAL_ICONS = { resumes: FolderOpen, practice: Clock3, memory: Brain }
 
 // 左侧功能导航中心：AI 问答（统一调度全部 Agent）、个人空间与系统设置；支持折叠为纯图标导航栏。
-export default function LeftNav({ mode, collapsed = false, onCollapse, onNew, onQa, onPersonal, onSettings, onProfile }) {
+export default function LeftNav({ mode, collapsed = false, onCollapse, onNew, onQa, onPersonal, onSettings, onProfile, onHome }) {
   const item = (active) => `desk-nav-item ${active ? 'is-active' : ''}`
   const qaActive = !isForcedAgent(mode)
   return <aside className={`desk-nav ${collapsed ? 'is-collapsed' : ''}`} aria-label="功能导航">
@@ -37,6 +37,7 @@ export default function LeftNav({ mode, collapsed = false, onCollapse, onNew, on
     </nav>
     <div className="desk-nav-footer">
       <div className="desk-nav-divider" aria-hidden="true" />
+      {onHome && <button type="button" className={item(false)} onClick={() => onHome?.()} title="返回介绍页" aria-label="返回介绍页"><House size={17} /><span>返回介绍页</span></button>}
       <button type="button" className={item(false)} onClick={() => onSettings?.()} title="系统设置" aria-label="系统设置"><Settings size={17} /><span>系统设置</span></button>
       <button type="button" className={item(false)} onClick={() => onProfile?.()} title="个人中心" aria-label="个人中心"><UserRound size={17} /><span>个人中心</span></button>
     </div>
