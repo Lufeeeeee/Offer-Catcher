@@ -1,11 +1,15 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import Home from './Home.jsx'
+import { isNative } from './lib/native'
 
 const App = lazy(() => import('./App.jsx'))
 
 // 哈希路由：#/app → 应用本体；其余（#/、#features 等页内锚点）→ 首页。
+// 安卓 App 原生壳默认直接进入工作台，不展示网页宣传页。
 function getRoute() {
-  return window.location.hash.startsWith('#/app') ? 'app' : 'home'
+  if (window.location.hash.startsWith('#/app')) return 'app'
+  if (isNative()) return 'app'
+  return 'home'
 }
 
 export default function Root() {
