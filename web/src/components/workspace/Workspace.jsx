@@ -174,7 +174,7 @@ export default forwardRef(function Workspace({ iv, onOpenSettings, onOpenHistory
         <main className="desk-main" aria-label="当前对话">
           {ws.storageNotice && <p role="status" className="bg-warn-soft px-4 py-2 text-xs text-warn">{ws.storageNotice}</p>}
           {(ongoing || legacy) && <button type="button" className="desk-resume-session" onClick={() => resumePractice()}><span>{ongoing ? `有一场面试正在进行 · 已答 ${iv.answerCount} 轮` : '检测到上次保存在本机的练习'}</span>恢复练习 <ChevronRight size={14} /></button>}
-          <ChatFlow key={ws.activeId} messages={ws.task?.messages || []} workflow={ws.workflows[ws.activeId]} mode={mode}
+          <ChatFlow key={ws.activeId} messages={ws.task?.messages || []} workflow={ws.workflows[ws.activeId]} thinking={ws.thinking[ws.activeId]} mode={mode}
             onWelcomeAction={onWelcomeAction}
             onRetry={(errorId) => ws.send('', { errorId })}
             onEdit={(id, text) => ws.editUserMessage(id, text)}

@@ -74,6 +74,7 @@ function normalizeMessage(message) {
   const payload = plainObject(source.payload)
   if (payload) out.payload = payload
   if (STATUS.has(source.status)) out.status = source.status
+  if (source.streaming === true) out.streaming = true
   return out
 }
 

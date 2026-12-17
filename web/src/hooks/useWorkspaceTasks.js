@@ -16,6 +16,7 @@ import { readAgentMemory, rememberPreferences, rememberResumeInfo } from '../lib
 import { checkResumeQuality, qualityNotes } from '../lib/resumeQuality.js'
 import { getResumeVersion, saveResumeVersion } from '../lib/resumeVersions.js'
 import { AUTO_MODE, agentDisplayName, defaultAttachmentPrompt, isForcedAgent, modeTitle, normalizeMode } from '../lib/workspaceModes.js'
+import { REVEAL_INTERVAL_MS, abortableSleep, nextRevealedText } from '../lib/streamReveal.js'
 
 const execute = {
   basicReply, qaReply, qaCode, qaCareer, qaSummarize,
@@ -31,13 +32,26 @@ const blank = (id, title = '新建对话', mode = null) => ({
   context: normalizeMode(mode) ? { mode: normalizeMode(mode) } : {},
   messages: [],
 })
-const step = (key, label, status = 'running') => ({ key, label, status })
+const step = (key, label, status = 'running', detail = '') => ({ key, label, status, ...(detail ? { detail } : {}) })
+const clip = (text, max = 28) => {
+  const value = String(text || '').replace(/\s+/g, ' ').trim()
+  return value.length > max ? `${value.slice(0, max)}…` : value
+}
+// 每个思考阶段至少展示一小段时间，让用户能看到执行过程而不是瞬间完成。
+const MIN_UNDERSTAND_MS = 220
+const MIN_ROUTER_MS = 280
+const MIN_AGENT_MS = 320
+const withMinDelay = async (work, ms, signal) => {
+  const [value] = await Promise.all([work, abortableSleep(ms, signal)])
+  return value
+}
 
 export default function useWorkspaceTasks(iv) {
   const [initial] = useState(readWorkspaceTasks)
   const [tasks, setTasks] = useState(() => initial.tasks.map(interruptedTurn))
   const [activeId, setActive] = useState(() => initial.activeTaskId || initial.tasks[0]?.id || uid())
   const [workflows, setWorkflows] = useState({})
+  const [thinking, setThinking] = useState({})
   const [storageNotice, setStorageNotice] = useState('')
   const tasksRef = useRef(tasks)
   const active = useRef(activeId)
@@ -184,11 +198,28 @@ export default function useWorkspaceTasks(iv) {
     runs.current.set(id, { token, controller })
     const current = () => runs.current.get(id)?.token === token && !!taskById(id)
     let steps = []
-    const update = (key, label, status = 'running') => {
+    const update = (key, label, status = 'running', detail = '') => {
       if (!current()) return
-      const item = step(key, label, status)
+      const item = step(key, label, status, detail)
       steps = steps.some((s) => s.key === key) ? steps.map((s) => s.key === key ? item : s) : [...steps, item]
       setWorkflows((prev) => ({ ...prev, [id]: { steps } }))
+    }
+    // 思考过程：按阶段更新“正在做什么”，阶段结束后追加到 steps 供回顾。
+    const setThink = (phase, title, lines, status = 'running') => {
+      if (!current()) return
+      setThinking((prev) => ({
+        ...prev,
+        [id]: { phase, title, lines: lines.filter(Boolean), status },
+      }))
+    }
+    const finishThink = () => {
+      if (!current()) return
+      setThinking((prev) => {
+        if (!prev[id]) return prev
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
     }
     let material = materialFor(task)
     let sourceAtStart = task.context.resumeSourceId
@@ -210,20 +241,38 @@ export default function useWorkspaceTasks(iv) {
         ...messages.map((m) => stamp(m.kind === 'handoff' && sourceAtStart ? { ...m, payload: { ...m.payload, sourceId: sourceAtStart } } : m)),
       ],
     }))
-    const onDelta = (partial) => {
+    const streamTo = (partial, options = {}) => {
       if (!current() || !partial) return
       if (!streamId) {
         streamId = uid()
-        publish([{ id: streamId, role: 'assistant', kind: 'text', agentId: agentId || 'basic', text: partial }])
+        publish([{ id: streamId, role: 'assistant', kind: 'text', agentId: agentId || 'basic', text: partial, ...options }])
       } else {
-        mutate(id, (t) => ({ ...t, messages: t.messages.map((m) => m.id === streamId ? { ...m, text: partial } : m) }))
+        mutate(id, (t) => ({ ...t, messages: t.messages.map((m) => m.id === streamId ? { ...m, text: partial, ...options } : m) }))
       }
+    }
+    const onDelta = (partial) => {
+      setThink((prev) => prev[id] && prev[id].status !== 'writing' ? { ...prev, [id]: { ...prev[id], status: 'writing' } } : prev)
+      streamTo(partial, { streaming: true })
     }
     const clearStream = () => {
       if (!streamId) return
       const currentStream = streamId
       streamId = null
       mutate(id, (t) => ({ ...t, messages: t.messages.filter((m) => m.id !== currentStream) }))
+    }
+    // 一次性返回的适配器结果也按节奏逐段展示，避免“一秒内直接出现”。
+    const revealText = async (fullText, options = {}) => {
+      if (!current() || !fullText) return
+      let shown = ''
+      const target = String(fullText)
+      while (current() && !controller.signal.aborted && shown.length < target.length) {
+        shown = nextRevealedText(target, shown.length)
+        streamTo(shown, { streaming: shown.length < target.length, ...options })
+        if (shown.length < target.length) await abortableSleep(REVEAL_INTERVAL_MS, controller.signal)
+      }
+      if (current() && shown.length >= target.length) {
+        streamTo(target, { streaming: false, ...options })
+      }
     }
     const session = live.current
     let recent = task.messages
@@ -267,7 +316,7 @@ export default function useWorkspaceTasks(iv) {
         if (forcedMode === 'resume' || forcedMode === 'interviewer') {
           if (active.current === id && (ivNow.stage === 'upload' || (ivNow.stage === 'configure' && ivNow.workspaceLink?.taskId === id))) ivNow.prepareWorkspaceFlow(material, { taskId: id, sourceId: userId })
         }
-        update('upload', '读取附件', 'done')
+        update('upload', '读取附件', 'done', `${clip(attachment.name, 24)} · ${summary?.charCount || summary?.rawText?.length || 0} 字`)
       }
       if (!retried && !replay) {
         const user = stamp({
@@ -289,6 +338,18 @@ export default function useWorkspaceTasks(iv) {
       }
       onAccepted?.()
       if (!message && !chosen && !(forcedMode && attachment)) return
+      // 阶段 1：理解用户需求（让思考过程可见，避免瞬间跳转）。
+      const attachNote = attachment ? ` · 附件「${clip(attachment.name, 20)}」` : ''
+      const userPreview = clip(message || (attachment ? '阅读附件' : ''), 40)
+      update('understand', '理解需求', 'running', userPreview ? `收到：${userPreview}${attachNote}` : '正在读取请求')
+      setThink('understand', '理解你的需求', [
+        userPreview ? `收到消息：「${userPreview}」${attachNote}` : `收到附件：${attachment?.name || ''}`,
+        '提取目标、材料与约束条件',
+        '准备交给 AI 调度识别最合适的 Agent',
+      ])
+      await abortableSleep(MIN_UNDERSTAND_MS, controller.signal)
+      if (!current()) return
+      update('understand', '理解需求', 'done')
       const samePractice = session.workspaceLink?.taskId === id && session.workspaceLink.sourceId === material?.sourceId
       const rounds = samePractice ? session.roundsRef.current : []
       const currentQuestion = samePractice ? session.messages.filter((m) => m.role === 'ai').at(-1)?.text : undefined
@@ -301,29 +362,59 @@ export default function useWorkspaceTasks(iv) {
         currentPracticeId,
       }
       const router = getAgent('router')
-      if (!chosen && !forcedMode) update(router.id, agentDisplayName(router.id))
+      // 阶段 2：调度器识别意图。
+      if (!chosen && !forcedMode) {
+        update(router.id, agentDisplayName(router.id), 'running', '识别意图并选择 Agent')
+        setThink('router', 'AI 调度正在分析意图', [
+          '对照全部 Agent 技能：简历、面试、复盘、岗位分析、AI 问答',
+          '结合当前会话材料与历史记录',
+          '选择最合适的 Agent 与技能',
+        ])
+      }
       let route
       if (!chosen && forcedMode) {
         const picked = resolveAgentSelection(forcedMode, message || '', context)
         route = picked ? { ok: true, agentId: picked.agentId, skillId: picked.skillId, mode: getSkill(picked.agentId, picked.skillId).mode, reason: `指定${modeTitle(forcedMode)}`, args: {}, skill: getSkill(picked.agentId, picked.skillId) } : null
       } else {
-        route = await routeMessage({ message, selection: chosen, context, aiSettings: session.effectiveSettings, unified: !forcedMode })
+        route = await withMinDelay(
+          routeMessage({ message, selection: chosen, context, aiSettings: session.effectiveSettings, unified: !forcedMode }),
+          chosen ? 0 : MIN_ROUTER_MS,
+          controller.signal,
+        )
       }
       if (!current() || !stillSameSource()) return
       if (!route) {
+        finishThink()
         publish([{ role: 'assistant', kind: 'text', agentId: router.id, status: 'error', text: '指定的技能不可用，请重新选择。' }])
         return
       }
-      if (!chosen && !forcedMode) update(router.id, agentDisplayName(router.id), 'done')
+      if (!chosen && !forcedMode) {
+        update(router.id, agentDisplayName(router.id), 'done', `${agentDisplayName(route.agentId)} · ${route.skill?.label || route.skillId}`)
+        setThink('router', 'AI 调度已选定 Agent', [
+          `已识别意图：${route.reason || '匹配到对应技能'}`,
+          `分派给：${agentDisplayName(route.agentId)}`,
+          `执行技能：${route.skill?.label || route.skillId}`,
+        ])
+        await abortableSleep(180, controller.signal)
+        if (!current()) return
+      }
       agentId = route.agentId
       const label = getAgent(agentId).name
-      update(agentId, label)
+      update(agentId, label, 'running', route.skill?.label || '')
+      setThink('agent', `${agentDisplayName(agentId)} 正在思考`, [
+        `使用技能：${route.skill?.label || route.skillId}`,
+        material?.fileName ? `参考材料：${material.fileName}` : '未提供简历附件，按当前会话上下文回答',
+        route.skill?.description || '',
+      ])
       if (route.mode === 'handoff') {
         const { skill } = route
+        await abortableSleep(MIN_AGENT_MS, controller.signal)
+        if (!current()) return
+        finishThink()
         const intakeMessageId = skill.id === 'resume.generate' && message.length <= RESUME_INTAKE_LIMIT && isResumeIntakeMessage(message) ? userId : undefined
         publish([{ role: 'assistant', kind: 'handoff', agentId, payload: { target: skill.target, agentId, skillId: skill.id, label: skill.label, description: skill.description, args: { ...route.args, ...(skill.initialPhase ? { initialPhase: skill.initialPhase } : {}) }, status: 'pending', ...(intakeMessageId ? { intakeMessageId } : {}) } }])
       } else {
-        if (route.skillId === 'resume.fromInterview') update('coach', getAgent('coach').name)
+        if (route.skillId === 'resume.fromInterview') update('coach', getAgent('coach').name, 'running')
         const memory = readAgentMemory()
         const saveVersion = (info, meta = {}) => saveResumeVersion(id, {
           info,
@@ -337,10 +428,32 @@ export default function useWorkspaceTasks(iv) {
           stage: samePractice ? session.stage : material ? 'configure' : 'upload', lockedSettings: samePractice ? session.lockedSettings : null,
           rounds, currentQuestion, memory, updateStep: update, onDelta, signal: controller.signal, saveVersion,
         }
+        const startedAt = Date.now()
         const result = await execute[route.skill.exec](ctx)
         if (!current() || !stillSameSource()) return
         if (route.skillId === 'resume.fromInterview') update('coach', getAgent('coach').name, 'done')
+        const firstText = (result.messages || []).find((m) => m.kind === 'text' && typeof m.text === 'string' && m.text.trim())
+        // 流式回调已经展示过文本时保留 streamId；否则用逐字节奏展示最终文本。
+        const streamed = !!streamId
         clearStream()
+        let revealed = false
+        if (route.skill.exec !== 'resumeAnalyze' || !result.readyForInterview) {
+          // 本地/共享模型一次性返回时，补足最短思考时长并逐段展示，避免瞬间出结果。
+          if (!streamed && firstText) {
+            const wait = Math.max(0, MIN_AGENT_MS - (Date.now() - startedAt))
+            if (wait) await abortableSleep(wait, controller.signal)
+            if (!current()) return
+            setThink('agent', `${agentDisplayName(agentId)} 正在组织回答`, [
+              `使用技能：${route.skill?.label || route.skillId}`,
+              firstText.text.length > 400 ? '内容较长，正在分段整理并输出' : '整理要点并组织语言',
+              '逐段生成回答',
+            ], 'writing')
+            await revealText(firstText.text, { agentId: firstText.agentId || agentId })
+            if (!current()) return
+            revealed = true
+          }
+        }
+        finishThink()
         if (result.preferences) rememberPreferences(result.preferences)
         if (result.contextPatch?.resumeInfo) rememberResumeInfo(result.contextPatch.resumeInfo)
         if (result.contextPatch?.templateId) rememberPreferences({ templateId: result.contextPatch.templateId })
@@ -352,7 +465,11 @@ export default function useWorkspaceTasks(iv) {
           const saved = saveVersion(m.payload.info, { templateId: m.payload.templateId, changedFields: [], note: m.payload.notes?.[0] })
           return saved ? { ...m, payload: { ...m.payload, version: saved.version, versionId: saved.id, previousVersionId: saved.previousVersionId } } : m
         })
-        ctx.task = publish(messages.map((m) => m.status === 'error' ? { ...m, payload: { ...m.payload, userMessageId: userId } } : m), patch)
+        // 已逐字展示过的首条文本不再重复追加。
+        const toPublish = revealed && firstText
+          ? messages.filter((m) => m !== firstText)
+          : messages
+        ctx.task = publish(toPublish.map((m) => m.status === 'error' ? { ...m, payload: { ...m.payload, userMessageId: userId } } : m), patch)
         if (messages.some((m) => m.status === 'error')) { update(agentId, label, 'error'); return }
         if (agentId !== 'basic' && messages[0]?.agentId === 'basic') {
           update(agentId, label, 'skipped')
@@ -361,20 +478,24 @@ export default function useWorkspaceTasks(iv) {
         if (route.skill.exec === 'resumeAnalyze' && result.readyForInterview === true) {
           update(agentId, label, 'done')
           agentId = 'interviewer'
-          update(agentId, getAgent(agentId).name)
+          update(agentId, getAgent(agentId).name, 'running', '生成第一道面试题')
           const follow = await interviewerQuickQuestion(ctx)
           if (!current() || !stillSameSource()) return
+          finishThink()
           publish([{ role: 'system', kind: 'context', text: '简历审阅通过，已交给面试官林悦出题。' }, ...follow.messages])
         }
       }
+      finishThink()
       update(agentId, getAgent(agentId).name, 'done')
     } catch {
       if (!current()) return
       clearStream()
+      finishThink()
       const key = agentId || 'router'
       update(key, getAgent(key)?.name || '分配任务', 'error')
       publish([{ role: 'assistant', kind: 'text', agentId, status: 'error', text: '这一步没有完成。已保留前面的结果，请检查设置后再试。' }])
     } finally {
+      finishThink()
       if (runs.current.get(id)?.token === token) {
         runs.current.delete(id)
         setWorkflows((prev) => ({ ...prev, [id]: { steps, finished: true } }))
@@ -388,6 +509,7 @@ export default function useWorkspaceTasks(iv) {
     if (!run) return
     try { run.controller?.abort() } catch { /* ignore */ }
     runs.current.delete(id)
+    setThinking((prev) => { if (!prev[id]) return prev; const next = { ...prev }; delete next[id]; return next })
     setWorkflows((prev) => {
       const wf = prev[id]
       if (!wf) return prev
@@ -461,6 +583,6 @@ export default function useWorkspaceTasks(iv) {
   return {
     tasks, activeId, task, ensure, select, create, newConversation, setMode, remove, send, stop, regenerate, editUserMessage,
     updateTitle, togglePin, restoreVersion,
-    material: materialFor(task), appendReturn, workflows, storageNotice, busy: runs.current.has(activeId),
+    material: materialFor(task), appendReturn, workflows, thinking, storageNotice, busy: runs.current.has(activeId),
   }
 }

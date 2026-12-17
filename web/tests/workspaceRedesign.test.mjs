@@ -8,6 +8,7 @@ import { QA_AGENT, defaultSkillFor, getAgent, getSkill } from '../src/lib/agents
 import { resolveAgentSelection, routeMessage } from '../src/lib/agents/router.js'
 import { qaReply, buildQaMessages } from '../src/lib/agents/qaAdapter.js'
 import { isMarkdown, parseBlocks, parseInline } from '../src/lib/markdownLite.js'
+import { REVEAL_INTERVAL_MS, abortableSleep, nextChunkSize, nextRevealedText } from '../src/lib/streamReveal.js'
 
 const LOCAL = { provider: 'local' }
 const REMOTE = { provider: 'custom', baseURL: 'https://qa.example/v1', apiKey: 'qa-secret', model: 'qa-model' }
@@ -278,4 +279,42 @@ test('Markdown 未闭合代码块也能解析到结尾', () => {
   const blocks = parseBlocks('说明\n\n```py\nprint(1)\n')
   assert.deepEqual(blocks.map((b) => b.type), ['paragraph', 'code'])
   assert.equal(blocks[1].text, 'print(1)')
+})
+
+
+test('流式输出节奏：长文本分块递增，短文本收尾，等待可被中止', async () => {
+  assert.equal(nextChunkSize(0), 0)
+  assert.equal(nextChunkSize(-1), 0)
+  assert.equal(nextChunkSize(10), 3)
+  assert.equal(nextChunkSize(200), 8)
+  assert.equal(nextChunkSize(500), 14)
+  assert.equal(nextChunkSize(1000), 24)
+  assert.equal(nextChunkSize(5000), 48)
+  assert.equal(nextRevealedText('', 0), '')
+  assert.equal(nextRevealedText('abcdef', 6), 'abcdef')
+  assert.equal(nextRevealedText('abcdef', 99), 'abcdef')
+  const full = '这是一段用于测试逐字流式展示的较长回答。'.repeat(40)
+  let shown = ''
+  let frames = 0
+  while (shown.length < full.length) {
+    const next = nextRevealedText(full, shown.length)
+    assert.ok(next.length > shown.length)
+    assert.ok(full.startsWith(next))
+    shown = next
+    frames += 1
+  }
+  assert.equal(shown, full)
+  assert.ok(frames > 5, '长文本应分成多帧展示')
+  assert.ok(REVEAL_INTERVAL_MS > 0)
+  const controller = new AbortController()
+  const started = Date.now()
+  const wait = abortableSleep(5000, controller.signal)
+  setTimeout(() => controller.abort(), 20)
+  await wait
+  assert.ok(Date.now() - started < 1000)
+  const done = new AbortController()
+  done.abort()
+  const t0 = Date.now()
+  await abortableSleep(5000, done.signal)
+  assert.ok(Date.now() - t0 < 200)
 })

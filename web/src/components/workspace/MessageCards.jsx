@@ -217,18 +217,18 @@ export function MessageCard({ message: m, onHandoff, onRetry, onSkill, onSetting
       <button type="button" className="desk-text-action" onClick={() => open('resume-modal', { initialPhase: 'history' })}>前往导出</button></div>
   </div>
   else if (m.kind === 'coach-summary') content = <CoachSummary payload={p} open={open} />
-  else if (rich) content = <div className="desk-reply is-rich"><MarkdownLite text={m.text} /></div>
+  else if (rich) content = <div className="desk-reply is-rich"><MarkdownLite text={m.text} />{m.streaming && <span className="desk-stream-caret" aria-hidden="true" />}</div>
   else content = <div className="desk-reply">
-    <p className={longText && !expanded ? 'desk-reply-clamped' : undefined}>{shownText}</p>
+    <p className={longText && !expanded ? 'desk-reply-clamped' : undefined}>{shownText}{m.streaming && <span className="desk-stream-caret" aria-hidden="true" />}</p>
     {longText && <button type="button" className="desk-text-action desk-expand" onClick={() => setExpanded((v) => !v)}>{expanded ? <><ChevronUp size={14} />收起</> : <><ChevronDown size={14} />展开全文</>}</button>}
     {p.needsInput && <button type="button" className="desk-text-action block" onClick={onFocusInput}>回到输入区</button>}
   </div>
   return <article className="flex min-w-0 items-start gap-2.5">
     <AgentAvatar agentId={m.agentId} />
     <div className="min-w-0 flex-1">
-      <p className="mb-1.5 text-xs font-semibold text-text-subtle">{agentDisplayName(m.agentId)}</p>
+      <p className="mb-1.5 text-xs font-semibold text-text-subtle">{agentDisplayName(m.agentId)}{m.streaming && <span className="desk-streaming-tag">生成中</span>}</p>
       {content}
-      {!failed && m.kind === 'text' && <MessageActions text={m.text} onRegenerate={onRegenerate} busy={busy} />}
+      {!failed && m.kind === 'text' && !m.streaming && <MessageActions text={m.text} onRegenerate={onRegenerate} busy={busy} />}
     </div>
   </article>
 }
