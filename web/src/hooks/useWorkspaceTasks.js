@@ -15,7 +15,7 @@ import { parseResume } from '../lib/resumeParse.js'
 import { readAgentMemory, rememberPreferences, rememberResumeInfo } from '../lib/agentMemory.js'
 import { checkResumeQuality, qualityNotes } from '../lib/resumeQuality.js'
 import { getResumeVersion, saveResumeVersion } from '../lib/resumeVersions.js'
-import { AUTO_MODE, defaultAttachmentPrompt, isForcedAgent, modeTitle, normalizeMode } from '../lib/workspaceModes.js'
+import { AUTO_MODE, agentDisplayName, defaultAttachmentPrompt, isForcedAgent, modeTitle, normalizeMode } from '../lib/workspaceModes.js'
 
 const execute = {
   basicReply, qaReply, resumeAnalyze, resumeModify, resumeFromInterview,
@@ -170,8 +170,10 @@ export default function useWorkspaceTasks(iv) {
     const retried = errorId ? retryTurn(task, errorId) : null
     if (errorId && !retried) return
     const requestedMode = mode ?? replay?.user.payload?.mode ?? retried?.payload?.mode ?? task.context?.mode
-    const forcedMode = normalizeMode(requestedMode)
-    if (attachment && !typed && !replay && !retried) typed = defaultAttachmentPrompt(forcedMode)
+    const normalizedMode = normalizeMode(requestedMode)
+    // 统一模式（首页自动调度 / AI 问答）不固定 Agent，由调度器识别意图后分派。
+    const forcedMode = isForcedAgent(normalizedMode) ? normalizedMode : null
+    if (attachment && !typed && !replay && !retried) typed = defaultAttachmentPrompt(normalizedMode)
     const message = replay?.user.text ?? retried?.text ?? typed
     if (replay) chosen = replay.user.payload?.selection || chosen
     else if (retried) chosen = retried?.payload?.selection || chosen
@@ -273,7 +275,7 @@ export default function useWorkspaceTasks(iv) {
           payload: {
             ...(attachment ? { fileName: attachment.name } : {}),
             ...(chosen ? { selection: chosen } : {}),
-            ...(forcedMode ? { mode: forcedMode } : {}),
+            ...(normalizedMode ? { mode: normalizedMode } : {}),
             sourceId: material?.sourceId,
           },
         })
@@ -297,20 +299,20 @@ export default function useWorkspaceTasks(iv) {
         currentPracticeId,
       }
       const router = getAgent('router')
-      if (!chosen && !forcedMode) update(router.id, router.name)
+      if (!chosen && !forcedMode) update(router.id, agentDisplayName(router.id))
       let route
       if (!chosen && forcedMode) {
         const picked = resolveAgentSelection(forcedMode, message || '', context)
         route = picked ? { ok: true, agentId: picked.agentId, skillId: picked.skillId, mode: getSkill(picked.agentId, picked.skillId).mode, reason: `指定${modeTitle(forcedMode)}`, args: {}, skill: getSkill(picked.agentId, picked.skillId) } : null
       } else {
-        route = await routeMessage({ message, selection: chosen, context, aiSettings: session.effectiveSettings })
+        route = await routeMessage({ message, selection: chosen, context, aiSettings: session.effectiveSettings, unified: !forcedMode })
       }
       if (!current() || !stillSameSource()) return
       if (!route) {
         publish([{ role: 'assistant', kind: 'text', agentId: router.id, status: 'error', text: '指定的技能不可用，请重新选择。' }])
         return
       }
-      if (!chosen && !forcedMode) update(router.id, router.name, 'done')
+      if (!chosen && !forcedMode) update(router.id, agentDisplayName(router.id), 'done')
       agentId = route.agentId
       const label = getAgent(agentId).name
       update(agentId, label)

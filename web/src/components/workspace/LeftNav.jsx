@@ -1,12 +1,13 @@
-import { Brain, Briefcase, Clock3, FileText, FolderOpen, Home, MessageCircle, PanelLeftClose, PanelLeftOpen, Plus, Settings, Target, UserRound, BarChart3 } from 'lucide-react'
-import { NAV_AGENTS, PERSONAL_ITEMS, modeConfig } from '../../lib/workspaceModes.js'
+import { Brain, Clock3, FolderOpen, Home, MessageCircle, PanelLeftClose, PanelLeftOpen, Plus, Settings, UserRound } from 'lucide-react'
+import { PERSONAL_ITEMS } from '../../lib/workspaceModes.js'
 
-const AGENT_ICONS = { resume: FileText, interviewer: Briefcase, coach: BarChart3, job: Target }
 const PERSONAL_ICONS = { resumes: FolderOpen, practice: Clock3, memory: Brain }
 
-// 左侧功能导航中心：基础功能、专业 Agent、个人空间与系统设置；支持折叠为纯图标导航栏。
-export default function LeftNav({ mode, collapsed = false, onCollapse, onNew, onHome, onQa, onAgent, onPersonal, onSettings, onProfile }) {
+// 左侧功能导航中心：首页、AI 问答（统一调度全部 Agent）、个人空间与系统设置；支持折叠为纯图标导航栏。
+export default function LeftNav({ mode, collapsed = false, onCollapse, onNew, onHome, onQa, onPersonal, onSettings, onProfile }) {
   const item = (active) => `desk-nav-item ${active ? 'is-active' : ''}`
+  const qaActive = mode === 'qa'
+  const homeActive = !mode || (!qaActive && mode !== 'resume' && mode !== 'interviewer' && mode !== 'coach' && mode !== 'job')
   return <aside className={`desk-nav ${collapsed ? 'is-collapsed' : ''}`} aria-label="功能导航">
     <div className="desk-nav-brand">
       {!collapsed && <img className="desk-brand-icon" src="/offer-catcher-icon.svg" alt="" />}
@@ -20,23 +21,12 @@ export default function LeftNav({ mode, collapsed = false, onCollapse, onNew, on
     </button>
     <nav className="desk-nav-scroll chat-scroll" aria-label="功能入口">
       <div className="desk-nav-group">
-        <button type="button" className={item(!mode)} onClick={() => onHome?.()} title="首页" aria-label="首页" aria-current={!mode ? 'page' : undefined}>
+        <button type="button" className={item(homeActive)} onClick={() => onHome?.()} title="首页" aria-label="首页" aria-current={homeActive ? 'page' : undefined}>
           <Home size={17} /><span>首页</span>
         </button>
-        <button type="button" className={item(mode === 'qa')} onClick={() => onQa?.()} title="AI 问答" aria-label="AI 问答" aria-current={mode === 'qa' ? 'page' : undefined}>
+        <button type="button" className={item(qaActive)} onClick={() => onQa?.()} title="AI 问答" aria-label="AI 问答" aria-current={qaActive ? 'page' : undefined}>
           <MessageCircle size={17} /><span>AI 问答</span>
         </button>
-      </div>
-      <div className="desk-nav-divider" aria-hidden="true" />
-      <div className="desk-nav-group">
-        {!collapsed && <p className="desk-nav-title">专业 Agent</p>}
-        {NAV_AGENTS.map((id) => {
-          const Icon = AGENT_ICONS[id]
-          const config = modeConfig(id)
-          return <button type="button" key={id} className={item(mode === id)} onClick={() => onAgent?.(id)} title={config.label} aria-label={config.label} aria-current={mode === id ? 'page' : undefined}>
-            <Icon size={17} /><span>{config.label}</span>
-          </button>
-        })}
       </div>
       <div className="desk-nav-divider" aria-hidden="true" />
       <div className="desk-nav-group">

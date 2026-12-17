@@ -16,7 +16,9 @@ function suggestionsFor(messages, busy, mode) {
   if (busy) return []
   const last = [...messages].reverse().find((m) => m.role === 'assistant' && m.kind !== 'context')
   if (!last) return []
-  if (mode && MODE_SUGGESTIONS[mode]) return MODE_SUGGESTIONS[mode]
+  if (mode === 'qa') {
+    if (last.agentId === 'qa' || !last.agentId) return ['再详细解释一下', '给一个实际例子', '帮我总结要点']
+  } else if (mode && MODE_SUGGESTIONS[mode]) return MODE_SUGGESTIONS[mode]
   if (last.kind === 'resume-preview' || last.kind === 'document' || last.kind === 'file-change') {
     return ['帮我模拟面试', '我适合什么岗位', '换成蓝色模板', '控制在一页']
   }

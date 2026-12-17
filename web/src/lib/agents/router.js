@@ -2,7 +2,7 @@ import { chatRemote, isRemoteReady } from '../ai.js'
 import { DIFFICULTIES } from '../engine.js'
 import { isResumeIntakeMessage } from '../resumeAgent.js'
 import { recognizeBasicTopic } from './basicAdapter.js'
-import { getSkill, registryPromptFragment, resolveExplicitRoute } from './registry.js'
+import { AGENTS, getSkill, registryPromptFragment, resolveExplicitRoute } from './registry.js'
 
 const localSkills = [
   ['resume.generate', /(?:生成|制作|新建|起草|写一份|做一份|从头写).{0,12}简历|简历.{0,6}(?:生成|制作|从头写)/],
@@ -101,10 +101,18 @@ function supplementalSkills(message) {
   return []
 }
 
-function parseSupplement(text, allowed) {
+// 统一模式（AI 问答 / 自动调度）：允许 AI 调度器在全部专业 Agent 与通用问答之间选择。
+function unifiedSkills() {
+  return [...new Set(AGENTS.flatMap((agent) => agent.skills.map((skill) => skill.id)))]
+}
+
+const qaRoute = () => skillRoute('qa.chat', '交由 AI 问答', {})
+
+function parseSupplement(text, allowed, unified = false) {
   let parsed
   try { parsed = JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) } catch { return null }
-  if (parsed?.skillId === 'basic.reply' && parsed.agentId === 'basic') return basicRoute()
+  if (parsed?.agentId === 'qa' && parsed?.skillId === 'qa.chat') return unified ? qaRoute() : null
+  if (parsed?.skillId === 'basic.reply' && parsed.agentId === 'basic') return unified ? qaRoute() : basicRoute()
   if (!allowed.includes(parsed?.skillId)) return null
   const skill = getSkill(parsed.agentId, parsed.skillId)
   if (!skill) return null
@@ -149,22 +157,24 @@ export function resolveAgentSelection(agentId, message = '', context = {}) {
   return null
 }
 
-export async function routeMessage({ message, selection, context = {}, aiSettings }) {
+export async function routeMessage({ message, selection, context = {}, aiSettings, unified = false }) {
   if (selection) return resolveExplicitRoute(selection)
   const input = String(message || '').trim()
   const local = classifyLocally(input, context)
   if (local) return local
 
-  const allowed = supplementalSkills(input)
-  if (!allowed.length || !isRemoteReady(aiSettings)) return basicRoute()
+  const allowed = unified ? unifiedSkills() : supplementalSkills(input)
+  if (!allowed.length || !isRemoteReady(aiSettings)) return unified ? qaRoute() : basicRoute()
+  const skillFragment = registryPromptFragment(allowed)
+  const qaFragment = unified ? '；{"id":"qa","name":"AI 问答","skills":[{"id":"qa.chat","label":"自由问答","mode":"inline","description":"通用问答、求职咨询、编程技术与职业发展"}]}' : ''
   const messages = [
-    { role: 'system', content: `你是 Offer Catcher 的调度助手。只给出入口建议，不执行任务。\n技能：${registryPromptFragment([...allowed, 'basic.reply'])}\n只有消息明确请求对应入口才选择该技能。无法确认、普通问候、使用询问或超出范围时，选 basic.reply，不要猜最接近的技能。只输出 JSON：{"agentId":"...","skillId":"...","args":{}}。` },
+    { role: 'system', content: `你是 Offer Catcher 的调度助手。只给出入口建议，不执行任务。\n技能：${skillFragment}${qaFragment}\n只有消息明确请求对应专业入口才选择该技能；普通问答、求职咨询、编程技术、职业发展或无法确认时，选 {"agentId":"qa","skillId":"qa.chat"}。不要猜最接近的专业技能。只输出 JSON：{"agentId":"...","skillId":"...","args":{}}。` },
     { role: 'user', content: input },
   ]
   try {
     const text = await chatRemote(aiSettings, messages, { temperature: 0, timeout: 5000 })
-    return parseSupplement(text, allowed) || basicRoute()
+    return parseSupplement(text, allowed, unified) || (unified ? qaRoute() : basicRoute())
   } catch {
-    return basicRoute()
+    return unified ? qaRoute() : basicRoute()
   }
 }

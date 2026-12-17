@@ -5,7 +5,7 @@ import useWorkspaceTasks from '../../hooks/useWorkspaceTasks.js'
 import { generateDocx } from '../../lib/api.js'
 import { canRequestResumeLayout, requestResumeLayout } from '../../lib/resumeLayout.js'
 import { isNative, saveAndShareDocx } from '../../lib/native.js'
-import { AUTO_MODE, normalizeMode } from '../../lib/workspaceModes.js'
+import { AUTO_MODE, isForcedAgent, normalizeMode } from '../../lib/workspaceModes.js'
 import ChatFlow from './ChatFlow.jsx'
 import HistoryPanel from './HistoryPanel.jsx'
 import InputBar from './InputBar.jsx'
@@ -79,11 +79,11 @@ export default forwardRef(function Workspace({ iv, onHome, onOpenSettings, onOpe
     }
   }
 
-  // 切换左侧模式：当前会话仍是空白时直接切换，否则新建对应模式的会话。
+  // 首页与 AI 问答都进入统一调度模式；当前会话仍是空白时直接切换，否则新建会话。
   const openMode = (next) => {
     const target = normalizeMode(next)
     if (!ws.task) {
-      if (target) ws.newConversation(target)
+      ws.newConversation(target)
     } else if (ws.task.messages.length === 0) {
       if (target) ws.setMode(ws.activeId, target)
       else if (ws.task.context?.mode) ws.setMode(ws.activeId, null)
@@ -111,7 +111,7 @@ export default forwardRef(function Workspace({ iv, onHome, onOpenSettings, onOpe
     else if (id === 'memory') setModal('memory')
   }
   const onWelcomeAction = (card) => {
-    if (card.type === 'mode') { openMode(card.mode); return }
+    if (card.action === 'ask') { ws.send(card.prompt); return }
     if (card.action === 'pick-file') { composer.current?.pickFile(); return }
     if (card.action === 'resume-generate') { handoff('resume-modal', { initialPhase: 'chat' }); return }
     if (card.action === 'resume-analyze') { ws.send(card.prompt, { selection: { agentId: 'resume', skillId: 'resume.analyze' } }); return }
@@ -135,7 +135,6 @@ export default forwardRef(function Workspace({ iv, onHome, onOpenSettings, onOpe
     onNew={newConversation}
     onHome={() => openMode(null)}
     onQa={() => openMode('qa')}
-    onAgent={(id) => openMode(id)}
     onPersonal={onPersonal}
     onSettings={() => { close(); onOpenSettings() }}
     onProfile={() => { close(); setModal('profile') }}
@@ -195,7 +194,7 @@ export default forwardRef(function Workspace({ iv, onHome, onOpenSettings, onOpe
             onHandoff={handoff} onSettings={onOpenSettings} onSkill={(s) => composer.current?.choose(s)} onFocusInput={() => composer.current?.focus()} />
           <InputBar key={`composer-${ws.activeId}`} ref={composer} onSend={ws.send} onStop={ws.stop} busy={ws.busy} recording={iv.recording}
             effectiveSettings={iv.effectiveSettings} aiSettings={iv.aiSettings} cloudActive={iv.cloudActive} onOpenSettings={onOpenSettings} onSaveSettings={iv.handleSaveSettings}
-            mode={mode} onModeChange={(next) => ws.setMode(ws.activeId, next)}
+            mode={mode} onModeChange={(next) => ws.setMode(ws.activeId, isForcedAgent(next) ? next : null)}
             attachments={attachments} hasMaterial={!!ws.material} onOpenAttachment={openAttachment} />
         </main>
         {!rightCollapsed && <div className="desk-col-right">{historyPanel(false)}</div>}

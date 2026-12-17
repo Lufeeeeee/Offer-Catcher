@@ -1,11 +1,10 @@
 // 工作台模式与欢迎页配置：纯数据，无 React 依赖，可被 node --test 直接导入。
-// mode 取值：null / 'auto' 表示自动调度；'qa' 表示 AI 问答；其余对应 AGENTS 中的专业 Agent。
+// 统一模式：null / 'auto' / 'qa' 均由调度器识别意图并分派到专业 Agent 或通用 AI 问答。
+// 其余 mode 仅用于旧会话兼容与输入框里的手动指定。
 
 export const AUTO_MODE = 'auto'
 
-export const MODE_ORDER = ['auto', 'qa', 'resume', 'interviewer', 'coach', 'job']
-
-export const NAV_AGENTS = ['resume', 'interviewer', 'coach', 'job']
+export const MODE_ORDER = ['auto', 'resume', 'interviewer', 'coach', 'job']
 
 export const MODE_CONFIG = {
   auto: {
@@ -20,9 +19,9 @@ export const MODE_CONFIG = {
     id: 'qa',
     label: 'AI 问答',
     shortLabel: 'AI 问答',
-    icon: 'MessageCircle',
+    icon: 'Sparkles',
     title: 'AI 问答',
-    subtitle: '通用问答、求职咨询、编程技术与职业发展，随时问我',
+    subtitle: '简历、面试、复盘、岗位分析与通用问答，由 AI 自动识别意图并分派',
   },
   resume: {
     id: 'resume',
@@ -59,20 +58,24 @@ export const MODE_CONFIG = {
 }
 
 export const HOME_CARDS = [
-  { mode: 'resume', label: '简历助手', description: '制作或优化简历', icon: 'FileText' },
-  { mode: 'interviewer', label: '模拟面试', description: '开始真实面试', icon: 'Briefcase' },
-  { mode: 'job', label: '岗位分析', description: '分析岗位要求', icon: 'Target' },
-  { mode: 'coach', label: '面试复盘', description: '找出提升方向', icon: 'BarChart3' },
+  { id: 'home-resume', tone: 'resume', label: '简历助手', description: '制作或优化简历', icon: 'FileText', action: 'ask', prompt: '帮我制作一份简历' },
+  { id: 'home-interview', tone: 'interviewer', label: '模拟面试', description: '开始真实面试', icon: 'Briefcase', action: 'ask', prompt: '开始模拟面试' },
+  { id: 'home-job', tone: 'job', label: '岗位分析', description: '分析岗位要求', icon: 'Target', action: 'ask', prompt: '帮我分析岗位匹配度' },
+  { id: 'home-coach', tone: 'coach', label: '面试复盘', description: '找出提升方向', icon: 'BarChart3', action: 'ask', prompt: '复盘最近练习' },
 ]
 
 export const MODE_ACTIONS = {
   auto: [],
+  // AI 问答是统一入口：专业 Agent 与通用问答都在这里，由 AI 调度按意图分派。
   qa: [
-    { id: 'qa-interview', label: '如何准备技术面试？', description: '求职咨询', icon: 'Briefcase', action: 'send', prompt: '如何准备技术面试？' },
-    { id: 'qa-code', label: '帮我解释一个编程概念', description: '编程与技术', icon: 'Code2', action: 'send', prompt: '请用通俗的语言解释闭包，并给一个 JavaScript 示例。' },
-    { id: 'qa-career', label: '职业规划该怎么定？', description: '职业发展', icon: 'Compass', action: 'send', prompt: '我想规划接下来一年的职业发展，可以怎么开始？' },
-    { id: 'qa-resume', label: '简历项目经历怎么写？', description: '求职写作', icon: 'FileText', action: 'send', prompt: '简历里的项目经历怎么写更有说服力？' },
+    { id: 'qa-resume', tone: 'resume', label: '简历助手', description: '制作、诊断或优化简历', icon: 'FileText', action: 'ask', prompt: '帮我制作一份简历' },
+    { id: 'qa-interview', tone: 'interviewer', label: '模拟面试', description: '开始真实面试', icon: 'Briefcase', action: 'ask', prompt: '开始模拟面试' },
+    { id: 'qa-job', tone: 'job', label: '岗位分析', description: '分析岗位要求与匹配度', icon: 'Target', action: 'ask', prompt: '帮我分析岗位匹配度' },
+    { id: 'qa-coach', tone: 'coach', label: '面试复盘', description: '找出提升方向', icon: 'BarChart3', action: 'ask', prompt: '复盘最近练习' },
+    { id: 'qa-code', tone: 'qa', label: '编程与技术', description: '解释概念、排查代码问题', icon: 'Code2', action: 'ask', prompt: '请用通俗的语言解释闭包，并给一个 JavaScript 示例。' },
+    { id: 'qa-career', tone: 'qa', label: '求职咨询', description: '面试准备与职业发展', icon: 'Compass', action: 'ask', prompt: '如何准备技术面试？' },
   ],
+  // 以下为旧会话兼容的欢迎操作，不再出现在左侧导航。
   resume: [
     { id: 'resume-generate', label: '从零制作', description: '填写个人经历，生成专业简历', icon: 'FilePlus2', action: 'resume-generate' },
     { id: 'resume-upload', label: '上传已有简历', description: '上传 PDF / Word，开始分析', icon: 'Upload', action: 'pick-file' },
@@ -110,13 +113,19 @@ export const AGENT_DISPLAY_NAMES = {
   coach: '面试复盘教练',
   job: '岗位分析助手',
   basic: 'Offer Catcher',
-  router: '调度助手',
+  router: 'AI 调度',
   qa: 'AI 问答',
 }
 
 export function normalizeMode(mode) {
   if (!mode || mode === AUTO_MODE) return null
   return MODE_CONFIG[mode] ? mode : null
+}
+
+// 统一调度模式：首页自动、AI 问答入口，均由 AI 调度识别意图后分派。
+export function isUnifiedMode(mode) {
+  const key = normalizeMode(mode)
+  return !key || key === 'qa'
 }
 
 export function modeConfig(mode) {
@@ -130,7 +139,8 @@ export function modeTitle(mode) {
 }
 
 export function isForcedAgent(mode) {
-  return !!normalizeMode(mode)
+  const key = normalizeMode(mode)
+  return !!key && key !== 'qa'
 }
 
 export function agentDisplayName(agentId) {

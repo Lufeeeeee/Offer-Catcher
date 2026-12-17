@@ -1,38 +1,76 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  AUTO_MODE, HOME_CARDS, MODE_ORDER, agentDisplayName, defaultAttachmentPrompt, isForcedAgent, modeConfig, modeTitle, modelLabel, normalizeMode, welcomeActions,
+  AUTO_MODE, HOME_CARDS, MODE_ORDER, agentDisplayName, defaultAttachmentPrompt, isForcedAgent, isUnifiedMode, modeConfig, modeTitle, modelLabel, normalizeMode, welcomeActions,
 } from '../src/lib/workspaceModes.js'
 import { filterAndGroupTasks, taskCategory, taskMatchesFilter, taskMatchesQuery } from '../src/lib/agents/sessionHistory.js'
 import { QA_AGENT, defaultSkillFor, getAgent, getSkill } from '../src/lib/agents/registry.js'
-import { resolveAgentSelection } from '../src/lib/agents/router.js'
+import { resolveAgentSelection, routeMessage } from '../src/lib/agents/router.js'
 import { qaReply, buildQaMessages } from '../src/lib/agents/qaAdapter.js'
 import { isMarkdown, parseBlocks, parseInline } from '../src/lib/markdownLite.js'
 
 const LOCAL = { provider: 'local' }
 const REMOTE = { provider: 'custom', baseURL: 'https://qa.example/v1', apiKey: 'qa-secret', model: 'qa-model' }
 
-test('工作台模式：首页、AI 问答与四个专业 Agent 均有欢迎配置，自动调度归一为 null', () => {
+test('工作台模式：AI 问答为统一调度入口，旧会话专业模式仅用于兼容与手动指定', () => {
   assert.equal(normalizeMode(undefined), null)
   assert.equal(normalizeMode(AUTO_MODE), null)
   assert.equal(normalizeMode('unknown'), null)
   assert.equal(normalizeMode('qa'), 'qa')
-  assert.equal(isForcedAgent('qa'), true)
+  assert.equal(isUnifiedMode(null), true)
+  assert.equal(isUnifiedMode(AUTO_MODE), true)
+  assert.equal(isUnifiedMode('qa'), true)
+  assert.equal(isUnifiedMode('resume'), false)
+  assert.equal(isForcedAgent('qa'), false)
+  assert.equal(isForcedAgent('resume'), true)
   assert.equal(isForcedAgent(null), false)
   assert.equal(modeTitle(null), '新建对话')
   assert.equal(modeTitle('resume'), '简历助手')
   assert.equal(modeConfig('qa').label, 'AI 问答')
-  assert.deepEqual(MODE_ORDER, ['auto', 'qa', 'resume', 'interviewer', 'coach', 'job'])
-  assert.deepEqual(HOME_CARDS.map((card) => card.mode), ['resume', 'interviewer', 'job', 'coach'])
-  for (const mode of ['qa', 'resume', 'interviewer', 'coach', 'job']) {
+  assert.deepEqual(MODE_ORDER, ['auto', 'resume', 'interviewer', 'coach', 'job'])
+  assert.deepEqual(HOME_CARDS.map((card) => card.id), ['home-resume', 'home-interview', 'home-job', 'home-coach'])
+  assert.ok(HOME_CARDS.every((card) => card.action === 'ask' && card.prompt))
+  const qaCards = welcomeActions('qa')
+  assert.ok(qaCards.length >= 6)
+  assert.ok(qaCards.some((card) => card.label === '简历助手'))
+  assert.ok(qaCards.some((card) => card.label === '模拟面试'))
+  assert.ok(qaCards.some((card) => card.label === '岗位分析'))
+  assert.ok(qaCards.some((card) => card.label === '面试复盘'))
+  for (const mode of ['resume', 'interviewer', 'coach', 'job']) {
     assert.ok(welcomeActions(mode).length >= 2, `${mode} 缺少欢迎操作`)
   }
   assert.equal(welcomeActions(null).length, 0)
   assert.equal(agentDisplayName('qa'), 'AI 问答')
-  assert.equal(agentDisplayName('resume'), '简历助手')
+  assert.equal(agentDisplayName('router'), 'AI 调度')
   assert.equal(modelLabel({ provider: 'shared' }, { provider: 'shared' }), '共享远程模型')
   assert.equal(modelLabel({ provider: 'custom' }, { provider: 'custom', model: 'demo-model' }), 'demo-model')
   assert.equal(modelLabel({ provider: 'local' }, { provider: 'local' }), '本地模式')
+})
+
+test('统一模式调度：AI 调度把消息分派到各专业 Agent 或通用问答，不经过固定模式', async (t) => {
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => { calls += 1; throw new Error('本地规则不应请求网络') })
+  const cases = [
+    ['帮我制作一份简历', 'resume', 'resume.generate'],
+    ['分析我的简历', 'resume', 'resume.analyze'],
+    ['把求职意向改为前端工程师', 'resume', 'resume.modify'],
+    ['开始模拟面试', 'interviewer', 'interview.full'],
+    ['请出一道面试题', 'interviewer', 'interview.quick'],
+    ['复盘最近练习', 'coach', 'coach.review'],
+    ['帮我分析岗位匹配度', 'job', 'job.match'],
+    ['模拟招聘官筛选我的简历', 'job', 'job.screen'],
+    ['一键求职准备', 'job', 'job.prepare'],
+    ['根据面试结果修改简历', 'resume', 'resume.fromInterview'],
+  ]
+  for (const [message, agentId, skillId] of cases) {
+    const route = await routeMessage({ message, aiSettings: LOCAL, unified: true, context: { latestPracticeId: 'p1', currentPracticeId: 'p1' } })
+    assert.deepEqual([route.agentId, route.skillId], [agentId, skillId], message)
+  }
+  const tech = await routeMessage({ message: '解释一下 JavaScript 闭包', aiSettings: LOCAL, unified: true })
+  assert.deepEqual([tech.agentId, tech.skillId], ['qa', 'qa.chat'])
+  const greeting = await routeMessage({ message: '你好', aiSettings: LOCAL, unified: true })
+  assert.equal(greeting.agentId, 'basic')
+  assert.equal(calls, 0)
 })
 
 test('历史会话：按模式与 Agent 归类，支持搜索标题和消息内容', () => {

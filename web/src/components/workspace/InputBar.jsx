@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowUp, Check, ChevronDown, ChevronRight, FileText, Mic, Pa
 import { AGENTS, QA_AGENT, getAgent, getSkill } from '../../lib/agents/registry.js'
 import { RESUME_ACCEPT } from '../../lib/readResumeFile.js'
 import { asrSupported, createRecognizer, mergeSpeechDraft, speechErrorMessage } from '../../lib/speech.js'
-import { AUTO_MODE, MODE_CONFIG, MODE_ORDER, agentDisplayName, modeTitle } from '../../lib/workspaceModes.js'
+import { AUTO_MODE, MODE_CONFIG, MODE_ORDER, agentDisplayName, isForcedAgent, modeTitle } from '../../lib/workspaceModes.js'
 import { AgentAvatar } from './MessageCards.jsx'
 import ModelSelect from './ModelSelect.jsx'
 
@@ -34,13 +34,12 @@ function useWorkspaceVoice(onMerge) {
 }
 
 const CUES = [['当前简历', '（结合当前简历）'], ['最近练习', '（结合最近一次练习）'], ['面试设置', '（结合当前面试设置）']]
-const needsText = new Set(['resume.modify', 'coach.advice', 'basic.reply'])
+const needsText = new Set(['resume.modify', 'coach.advice', 'basic.reply', 'qa.chat'])
 
 function placeholderFor({ recording, reply, chosen, mode }) {
   if (recording) return '面试录音中，结束后可以输入'
   if (reply) return '回答这道题，林悦会针对你的回答追问…'
   if (chosen) return `给${agentDisplayName(chosen.agentId)}的说明（可选）…`
-  if (mode === 'qa') return '输入问题，或告诉我你的求职目标…'
   if (mode === 'resume') return '告诉我你的个人经历，或上传简历…'
   if (mode === 'job') return '粘贴岗位 JD，或告诉我你想分析的岗位…'
   if (mode === 'coach') return '告诉我你想复盘哪一场练习，或直接提问…'
@@ -106,8 +105,9 @@ export default forwardRef(function InputBar({ onSend, onStop, busy, effectiveSet
     onModeChange?.(next === AUTO_MODE ? null : next)
     field.current?.focus()
   }
-  const modeText = chosen ? `${agentDisplayName(chosen.agentId)}` : modeTitle(mode === AUTO_MODE ? null : mode)
-  const modeBadge = chosen ? agentDisplayName(chosen.agentId) : (!mode || mode === AUTO_MODE) ? '自动调度' : modeTitle(mode)
+  const forced = isForcedAgent(mode)
+  const modeText = chosen ? agentDisplayName(chosen.agentId) : forced ? modeTitle(mode) : '自动调度'
+  const modeBadge = modeText
   const modeEntries = [AUTO_MODE, ...MODE_ORDER.filter((id) => id !== AUTO_MODE)]
 
   return <div className="desk-composer-pad">
@@ -140,7 +140,7 @@ export default forwardRef(function InputBar({ onSend, onStop, busy, effectiveSet
         <button type="button" disabled={locked} className="desk-tool" aria-label="添加附件" title="添加 PDF / Word / TXT 附件" onClick={() => pickFile()}><Paperclip size={18} /></button>
         <button type="button" data-skills className="desk-tool" aria-label="指定 Agent 或添加上下文" title="指定助手与技能" disabled={locked} aria-expanded={menu === 'skills'} onClick={(e) => menuButton('skills', e.currentTarget)}><Plus size={18} /></button>
         <button type="button" className="desk-mode-btn" aria-label={`切换模式：${modeText}`} title={modeText} aria-expanded={menu === 'mode'} onClick={(e) => menuButton('mode', e.currentTarget)}>
-          {!mode || mode === AUTO_MODE ? <Zap size={14} /> : <AgentAvatar agentId={mode} size={18} />}<span className="truncate">{modeBadge}</span><ChevronDown size={12} />
+          {forced ? <AgentAvatar agentId={mode} size={18} /> : <Zap size={14} />}<span className="truncate">{modeBadge}</span><ChevronDown size={12} />
         </button>
         <ModelSelect effectiveSettings={effectiveSettings} aiSettings={aiSettings} cloudActive={cloudActive} onSaveSettings={onSaveSettings} onOpenSettings={onOpenSettings} className="desk-model" />
         <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -163,7 +163,7 @@ export default forwardRef(function InputBar({ onSend, onStop, busy, effectiveSet
           <p className="desk-menu-title">选择模式</p>
           {modeEntries.map((id) => {
             const config = MODE_CONFIG[id]
-            const selected = (mode || AUTO_MODE) === id && !chosen
+            const selected = id === AUTO_MODE ? !forced && !chosen : mode === id && !chosen
             return <button type="button" key={id} className="desk-menu-row" onClick={() => pickMode(id)}>
               {id === AUTO_MODE ? <Zap size={15} /> : <AgentAvatar agentId={id} size={22} />}
               <span className="flex-1">{config.label}</span>

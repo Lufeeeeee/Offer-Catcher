@@ -16,14 +16,10 @@ function WelcomeEmblem({ mode }) {
   </div>
 }
 
-// 首页与各 Agent 欢迎界面：保持统一对话框架，仅切换标题、说明与推荐操作。
+// 首页与统一 AI 问答欢迎界面：AI 问答中的专业卡片均由调度器按意图分派。
 export default function TaskStart({ mode = null, onAction }) {
   const config = modeConfig(mode)
   const cards = mode ? welcomeActions(mode) : HOME_CARDS
-  const cardAction = (card) => {
-    if (!mode) return { type: 'mode', mode: card.mode }
-    return card
-  }
   return <section className="desk-welcome" aria-labelledby="task-start-title">
     <div className="desk-welcome-head">
       <WelcomeEmblem mode={mode} />
@@ -33,8 +29,8 @@ export default function TaskStart({ mode = null, onAction }) {
     <div className={`desk-welcome-grid ${cards.length <= 2 ? 'is-single' : ''}`} aria-label={mode ? '推荐操作' : '选择要开始的任务'}>
       {cards.map((card) => {
         const Icon = ICONS[card.icon] || Sparkles
-        return <button type="button" key={card.id || card.mode} className={`desk-welcome-card ${mode ? '' : 'is-home'}`} onClick={() => onAction?.(cardAction(card))}>
-          <span className={`desk-welcome-card-icon tone-${mode || card.mode}`} aria-hidden="true"><Icon size={19} /></span>
+        return <button type="button" key={card.id || card.mode} className={`desk-welcome-card ${mode ? '' : 'is-home'}`} onClick={() => onAction?.(card)}>
+          <span className={`desk-welcome-card-icon tone-${card.tone || mode || card.mode}`} aria-hidden="true"><Icon size={19} /></span>
           <span className="min-w-0">
             <strong>{card.label}</strong>
             <small>{card.description}</small>
